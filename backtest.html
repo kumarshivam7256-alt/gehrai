@@ -1,0 +1,1490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1d2c">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="referrer" content="no-referrer">
+<title>Gehrai backtest and forward test: BTC and gold, 15 minutes</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1622'/%3E%3Crect x='6' y='7' width='20' height='4' fill='%23ff7a59'/%3E%3Crect x='6' y='14' width='13' height='4' fill='%23ffd166'/%3E%3Crect x='6' y='21' width='17' height='4' fill='%232fd1a8'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Barlow+Semi+Condensed:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Gehrai backtest: the same night chart room as the live page. Navy ink ground, hairline bezels,
+   jade for what gained, coral for what lost, amber for the part of history the rule never saw. */
+:root {
+  color-scheme: dark;
+  --bg: #0b1622; --panel: #0f1d2c; --line: #1d3145; --line2: #2a4359;
+  --text: #dbe7f0; --muted: #8aa0b4; --faint: #5b7288;
+  --buy: #2fd1a8; --sell: #ff7a59; --amber: #ffd166; --ice: #8ecae6;
+  --ui: "Barlow Semi Condensed", Bahnschrift, "Roboto Condensed", "Segoe UI", system-ui, sans-serif;
+  --num: "Barlow Condensed", Bahnschrift, "Roboto Condensed", "Arial Narrow", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* an iPhone keeps strips of the screen for its notch and home bar; the page stays clear of them */
+body { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); -webkit-tap-highlight-color: transparent; }
+button { touch-action: manipulation; }
+a.btn { text-decoration: none; display: inline-block; }
+body { background: var(--bg); color: var(--text); font: 400 16px/1.45 var(--ui); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; }
+h1, h2, h3, p, ol, dl, dd { margin: 0; }
+[hidden] { display: none !important; }
+html { scrollbar-width: thin; scrollbar-color: var(--line2) var(--bg); }
+.scroll, .tablewrap { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
+:focus-visible { outline: 2px solid var(--ice); outline-offset: 2px; }
+.up { color: var(--buy); } .down { color: var(--sell); }
+
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line2); }
+.top h1 { font: 600 26px/1 var(--num); letter-spacing: .01em; }
+.top .sub { color: var(--muted); }
+.ctl { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.lab { color: var(--muted); font-size: 15px; }
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 4px; overflow: hidden; }
+.seg button { background: none; border: 0; border-right: 1px solid var(--line2); padding: 5px 12px; color: var(--muted); cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--line); color: var(--text); }
+.btn { background: none; border: 1px solid var(--line2); border-radius: 4px; padding: 5px 12px; cursor: pointer; }
+.btn:hover { border-color: var(--ice); }
+
+.load { max-width: 560px; margin: 18vh auto 0; padding: 0 20px; }
+.load .track { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.load i { display: block; height: 100%; width: 0; background: var(--amber); transition: width .25s linear; }
+.load p { margin-top: 12px; color: var(--muted); }
+.cover { max-width: 560px; margin: 16vh auto 0; padding: 0 20px; }
+.cover h2 { font: 600 24px/1.2 var(--num); margin-bottom: 8px; }
+.cover p { color: var(--muted); margin-bottom: 12px; }
+
+main { max-width: 1500px; margin: 0 auto; padding: 0 20px 40px; }
+section { margin-top: 26px; }
+h2 { font: 600 22px/1.2 var(--num); letter-spacing: .01em; }
+h3 { font: 600 18px/1.2 var(--num); }
+
+.rule { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 28px; }
+.rule ol { margin-top: 10px; padding-left: 22px; max-width: 74ch; }
+.rule .flag { margin-top: 8px; padding: 8px 12px; max-width: 74ch; border-left: 3px solid var(--sell); background: rgba(255, 122, 89, .08); }
+.rule li { margin-bottom: 7px; }
+.rule li::marker { color: var(--amber); font-family: var(--num); font-weight: 600; }
+.rule aside { border-left: 1px solid var(--line2); padding-left: 24px; color: var(--muted); font-size: 15px; }
+.rule aside h3 { color: var(--text); margin-bottom: 8px; }
+.rule aside p { margin-bottom: 9px; max-width: 52ch; }
+.rule aside b { color: var(--text); font-weight: 600; }
+
+.verdicts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.verdict { border: 1px solid var(--line2); border-top: 3px solid var(--line2); background: var(--panel); padding: 14px 18px 16px; }
+.verdict.good { border-top-color: var(--buy); }
+.verdict.bad { border-top-color: var(--sell); }
+.verdict.unsure { border-top-color: var(--amber); }
+.verdict h3 { font-size: 20px; display: flex; align-items: baseline; gap: 10px; }
+.verdict h3 small { font: 400 14px/1 var(--ui); color: var(--muted); }
+.verdict .big { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: 4px 34px; margin: 12px 0 10px; }
+.verdict .big dt { color: var(--muted); font-size: 14px; }
+.verdict .big dd { font: 600 30px/1.05 var(--num); font-variant-numeric: tabular-nums; }
+.verdict .big div { display: flex; flex-direction: column-reverse; }
+.verdict p { max-width: 62ch; }
+.verdict p.say { font-weight: 500; }
+.verdict p.why { color: var(--muted); font-size: 15px; margin-top: 4px; }
+
+.cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.col { min-width: 0; }
+.col > h3 { margin-bottom: 8px; }
+.fig { border: 1px solid var(--line); background: var(--panel); }
+.fig canvas { display: block; width: 100%; height: 250px; }
+.fig p { padding: 6px 12px 8px; color: var(--faint); font-size: 14px; border-top: 1px solid var(--line); }
+.fig p i { font-style: normal; color: var(--amber); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 500; color: var(--muted); font-size: 14px; }
+th.l, td.l { text-align: left; }
+td.l { color: var(--muted); white-space: normal; }
+td { font-family: var(--num); font-size: 17px; font-weight: 500; }
+.tablewrap.plain { border: 0; margin-top: 14px; }
+.stats th.unseen, .stats td.unseen { background: rgba(255, 209, 102, .06); }
+.stats th.unseen { color: var(--amber); }
+.more { margin-top: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 22px; }
+.more div h4 { margin: 0 0 4px; font: 500 15px/1.3 var(--ui); color: var(--text); }
+.more div p { color: var(--muted); font-size: 15px; }
+.more div p b { color: var(--text); font-family: var(--num); font-size: 17px; font-weight: 600; }
+details { margin-top: 16px; border-top: 1px solid var(--line); }
+.export { margin-top: 12px; }
+summary { cursor: pointer; padding: 8px 0; color: var(--ice); }
+.scroll { max-height: 330px; overflow: auto; border: 1px solid var(--line); }
+.scroll table th { position: sticky; top: 0; background: var(--panel); }
+.scroll td { font-size: 15px; padding: 3px 10px; }
+td.side-long { color: var(--buy); } td.side-short { color: var(--sell); }
+
+.note { color: var(--muted); max-width: 86ch; margin: 6px 0 12px; }
+h2 + .verdicts { margin-top: 10px; }
+.verdict .scroll { margin-top: 12px; max-height: 280px; }
+#wf td, #fix td, #long-table td { font-size: 16px; }
+#long-table td small { font: 400 13px/1 var(--ui); color: var(--faint); margin-left: 6px; }
+#long-table thead tr:first-child th { border-bottom: 0; }
+#long-table th:nth-child(n+4), #long-table td:nth-child(n+4) { background-color: rgba(142, 202, 230, .04); }
+#long-table thead tr:first-child th:nth-child(2) { background: none; }
+#long-table tr.sum td { border-top: 1px solid var(--line2); font-weight: 600; }
+#long-table tr.sum td.l { color: var(--text); }
+.act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
+.act span { color: var(--muted); }
+.btn:disabled { opacity: .55; cursor: default; }
+#fix td small { font: 400 13px/1 var(--ui); color: var(--faint); margin-left: 6px; }
+#fix tr.final td { background: rgba(142, 202, 230, .09); border-bottom: 0; }
+#fix tr.final td.l { color: var(--text); font-weight: 600; }
+#wf td.l:nth-child(2) { font: 400 15px/1.35 var(--ui); min-width: 22ch; }
+#wf td small { font: 400 13px/1 var(--ui); color: var(--faint); margin-left: 6px; }
+#wf tr.sum td { border-top: 1px solid var(--line2); border-bottom: 0; font-weight: 600; }
+#wf tr.sum td.l { color: var(--text); }
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); }
+#cmp td { font-size: 16px; }
+#cmp td small { font: 400 13px/1 var(--ui); color: var(--faint); margin-left: 6px; }
+#cmp tr.chosen td { background: rgba(142, 202, 230, .09); }
+#cmp tr.chosen td.l { color: var(--text); }
+#cmp tr.chosen td.l::after { content: "chosen"; margin-left: 10px; font: 500 12px/1 var(--ui); color: var(--bg); background: var(--ice); padding: 2px 6px; border-radius: 3px; }
+#cmp thead tr:first-child th { border-bottom: 0; }
+#cmp th:nth-child(n+4), #cmp td:nth-child(n+4) { background-color: rgba(255, 209, 102, .05); }
+.foot { margin-top: 30px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--faint); font-size: 14px; }
+.foot p { max-width: 110ch; margin-bottom: 8px; }
+
+@media (max-width: 980px) {
+  .rule, .verdicts, .cols { grid-template-columns: minmax(0, 1fr); }
+  .rule aside { border-left: 0; padding-left: 0; border-top: 1px solid var(--line2); padding-top: 14px; }
+  .ctl { margin-left: 0; }
+  .verdict .big { grid-template-columns: repeat(2, auto); }
+  .more { grid-template-columns: minmax(0, 1fr); }
+  main { padding: 0 12px 30px; }
+  th, td { padding: 4px 7px; }
+  td { font-size: 16px; }
+  .verdict { padding: 12px 12px 14px; }
+  .verdict .big { gap: 4px 22px; }
+  .top { padding: 10px 12px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Gehrai backtest</h1>
+  <p class="sub">One rule on BTC and gold, 15-minute candles, risk 1 to reward 2: the backtest, then the forward test</p>
+  <div class="ctl">
+    <span class="lab" id="lab-rule">Rule</span>
+    <div class="seg" role="group" aria-labelledby="lab-rule" id="seg-rule">
+      <button type="button" data-v="v1" title="The rule as it was first chosen, locked on 23 Dec 2026.">Original</button><button type="button" data-v="v2" title="The same rule with five changes that fix the mistakes found in its trades.">Fixed</button>
+    </div>
+    <span class="lab" id="lab-cost">Costs</span>
+    <div class="seg" role="group" aria-labelledby="lab-cost" id="seg-cost">
+      <button type="button" data-v="broker" title="Spread paid once per trade: $25 on BTC, $0.30 on gold. Typical for a forex or CFD broker.">Broker spread</button><button type="button" data-v="binance" title="Binance futures: 0.05% for market orders, 0.02% for the resting target order, plus slippage on stops.">Exchange fees</button><button type="button" data-v="none" title="No costs at all, to see the raw edge. Not achievable in real trading.">No costs</button>
+    </div>
+    <button type="button" class="btn" id="btn-reload">Download fresh data</button>
+    <a class="btn" href="./">Live chart</a>
+  </div>
+</header>
+
+<div class="load" id="load">
+  <div class="track"><i id="bar"></i></div>
+  <p id="load-text">Starting</p>
+</div>
+<div class="cover" id="cover" hidden>
+  <h2 id="cover-title">This preview can’t download price history</h2>
+  <p id="cover-text">The backtest downloads candles straight from Binance, and that is blocked inside this preview window. Download the file, then open it in Chrome or Edge on your computer: press Ctrl+O and pick the file.</p>
+  <p lang="hi-Latn">Yeh sirf preview hai, isme Binance se data nahi aa sakta. File download karo, phir Chrome me Ctrl+O dabakar wahi file kholo.</p>
+</div>
+
+<main id="main" hidden>
+  <section class="rule">
+    <div>
+      <h2 id="rule-name">The strategy</h2>
+      <p class="flag" id="rule-flag" hidden></p>
+      <ol id="rule-steps"></ol>
+    </div>
+    <aside>
+      <h3>How to read the numbers</h3>
+      <p><b>R</b> is the amount risked on one trade (entry to stop). A stopped trade loses 1R and a target pays 2R, before costs. An average of +0.10R means: over many trades, each one earned a tenth of what it risked.</p>
+      <p id="span-text"></p>
+    </aside>
+  </section>
+
+  <section>
+    <h2 id="bt-title">Backtest</h2>
+    <div class="verdicts" id="verdicts"></div>
+  </section>
+
+  <section class="fwd">
+    <h2>Forward test: trades opened after the rule was locked</h2>
+    <p class="note" id="fwd-note"></p>
+    <div class="verdicts" id="fwd-cards"></div>
+  </section>
+
+  <section class="replay" id="replay">
+    <h2>The same year, replayed as a forward test</h2>
+    <p class="note" id="wf-note"></p>
+    <div class="tablewrap">
+      <table id="wf">
+        <thead><tr><th class="l">Month</th><th class="l">Rule in use that month</th><th>BTC</th><th>Gold</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="fixes" id="fixes" hidden>
+    <h2>What each fix changed</h2>
+    <p class="note" id="fix-note"></p>
+    <div class="tablewrap">
+      <table id="fix">
+        <thead><tr><th class="l">Rule</th><th>BTC</th><th>Gold</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="long" id="long">
+    <h2>2024 to 2026: both rules over three years</h2>
+    <p class="note" id="long-note">Neither rule was chosen or fixed with anything from before 11 Dec 2025, so 2024 and 2025 are years both rules meet for the first time. This downloads about two more years of candles and takes a few minutes.</p>
+    <p class="act"><button type="button" class="btn" id="btn-long">Run both rules on 2024 and 2025 as well</button><span id="long-status" role="status"></span></p>
+    <div class="tablewrap" id="long-wrap" hidden>
+      <table id="long-table">
+        <thead>
+          <tr><th rowspan="2" class="l">Year</th><th colspan="2">BTC</th><th colspan="2">Gold</th></tr>
+          <tr><th>Original rule</th><th>Fixed rule</th><th>Original rule</th><th>Fixed rule</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="cols" id="cols"></section>
+
+  <section class="choose" id="choose">
+    <h2>How this rule was chosen</h2>
+    <p class="note" id="choose-note"></p>
+    <div class="tablewrap">
+      <table id="cmp">
+        <thead>
+          <tr><th rowspan="2" class="l">Rule</th><th colspan="2">First 70%, used to choose</th><th colspan="2">Last 30%, never seen while choosing</th></tr>
+          <tr><th>BTC</th><th>Gold</th><th>BTC</th><th>Gold</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p>Candles come from Binance futures (BTCUSDT and XAUUSDT perpetuals) to this browser. A signal is read from a finished 15-minute candle and the trade opens at the next candle's open. Exits are followed on 5-minute candles; when stop and target fall inside the same 5-minute candle the stop is counted. One trade at a time. Funding payments are left out; they are small next to the other costs over a few hours.</p>
+    <p>The forward test is the same calculation on candles that arrived after the rule was locked. It runs when this page downloads fresh data; nothing is traded.</p>
+    <p>A backtest shows what a rule did on past prices. It cannot promise what it will do next, and it is not trading advice.</p>
+  </footer>
+</main>
+
+<script>
+/* Gehrai backtest engine: indicators, the strategy rules, a trade simulator and the statistics.
+   It has no DOM and no network in it, so the same file runs in the page and in Node tests.
+
+   Honesty rules built into the simulator:
+   - a signal is read from a finished candle and the trade is opened at the NEXT candle's open;
+   - if stop and target are both inside one candle, the stop is assumed to have come first;
+   - every trade pays fees (and a stop pays slippage);
+   - one trade at a time, so results are not inflated by stacked positions. */
+(function (root) {
+  'use strict';
+  const BT = root.GehraiBT = {};
+  const M15 = 900000;
+
+  /* ---------- bars: a struct of arrays ---------- */
+  BT.bars = function (n) {
+    return { n: n, t: new Float64Array(n), o: new Float64Array(n), h: new Float64Array(n), l: new Float64Array(n), c: new Float64Array(n), v: new Float64Array(n), bv: new Float64Array(n) };
+  };
+  /* rows as Binance returns klines: [openTime, o, h, l, c, volume, closeTime, quote, trades, takerBuyBase, ...] */
+  BT.fromRows = function (rows) {
+    const B = BT.bars(rows.length);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      B.t[i] = +r[0]; B.o[i] = +r[1]; B.h[i] = +r[2]; B.l[i] = +r[3]; B.c[i] = +r[4]; B.v[i] = +r[5]; B.bv[i] = +r[9];
+    }
+    return B;
+  };
+  BT.slice = function (B, a, b) {
+    const S = { n: b - a };
+    for (const k of ['t', 'o', 'h', 'l', 'c', 'v', 'bv']) S[k] = B[k].slice(a, b);
+    return S;
+  };
+  /* only the candles for which keep(time) is true */
+  BT.filterBars = function (B, keep) {
+    const idx = [];
+    for (let i = 0; i < B.n; i++) if (keep(B.t[i])) idx.push(i);
+    const S = BT.bars(idx.length);
+    for (const k of ['t', 'o', 'h', 'l', 'c', 'v', 'bv']) for (let j = 0; j < idx.length; j++) S[k][j] = B[k][idx[j]];
+    return S;
+  };
+  /* first index whose time is >= t */
+  BT.indexAt = function (B, t) {
+    let a = 0, b = B.n;
+    while (a < b) { const m = (a + b) >> 1; if (B.t[m] < t) a = m + 1; else b = m; }
+    return a;
+  };
+
+  /* ---------- indicators: the value at i uses candles 0..i only ---------- */
+  BT.atr = function (B, len) {
+    const out = new Float64Array(B.n).fill(NaN);
+    let sum = 0, a = NaN;
+    for (let i = 0; i < B.n; i++) {
+      const tr = i ? Math.max(B.h[i] - B.l[i], Math.abs(B.h[i] - B.c[i - 1]), Math.abs(B.l[i] - B.c[i - 1])) : B.h[i] - B.l[i];
+      if (i < len) { sum += tr; if (i === len - 1) { a = sum / len; out[i] = a; } }
+      else { a = (a * (len - 1) + tr) / len; out[i] = a; }
+    }
+    return out;
+  };
+  BT.ema = function (src, len) {
+    const out = new Float64Array(src.length).fill(NaN), k = 2 / (len + 1);
+    let e = NaN, sum = 0;
+    for (let i = 0; i < src.length; i++) {
+      if (i < len) { sum += src[i]; if (i === len - 1) { e = sum / len; out[i] = e; } }
+      else { e = src[i] * k + e * (1 - k); out[i] = e; }
+    }
+    return out;
+  };
+  BT.sma = function (src, len) {
+    const out = new Float64Array(src.length).fill(NaN);
+    let sum = 0;
+    for (let i = 0; i < src.length; i++) {
+      sum += src[i];
+      if (i >= len) sum -= src[i - len];
+      if (i >= len - 1) out[i] = sum / len;
+    }
+    return out;
+  };
+  /* highest / lowest of the PREVIOUS len values, the current one left out */
+  BT.prevMax = function (src, len) {
+    const out = new Float64Array(src.length).fill(NaN), dq = [];
+    for (let i = 0; i < src.length; i++) {
+      if (i >= len) out[i] = src[dq[0]];
+      while (dq.length && src[dq[dq.length - 1]] <= src[i]) dq.pop();
+      dq.push(i);
+      if (dq[0] <= i - len) dq.shift();
+    }
+    return out;
+  };
+  BT.prevMin = function (src, len) {
+    const out = new Float64Array(src.length).fill(NaN), dq = [];
+    for (let i = 0; i < src.length; i++) {
+      if (i >= len) out[i] = src[dq[0]];
+      while (dq.length && src[dq[dq.length - 1]] >= src[i]) dq.pop();
+      dq.push(i);
+      if (dq[0] <= i - len) dq.shift();
+    }
+    return out;
+  };
+
+  /* Everything the rules read, worked out once per data set. */
+  BT.features = function (B) {
+    const F = { B: B, cache: {} };
+    F.atr = BT.atr(B, 14);
+    F.delta = new Float64Array(B.n);
+    F.cvd = new Float64Array(B.n);
+    for (let i = 0; i < B.n; i++) { F.delta[i] = 2 * B.bv[i] - B.v[i]; F.cvd[i] = (i ? F.cvd[i - 1] : 0) + F.delta[i]; }
+    F.volAvg = BT.sma(B.v, 20);
+    F.get = function (kind, len) {
+      const key = kind + len;
+      if (!F.cache[key]) {
+        F.cache[key] = kind === 'hh' ? BT.prevMax(B.h, len) : kind === 'll' ? BT.prevMin(B.l, len) : kind === 'ema' ? BT.ema(B.c, len)
+          : kind === 'cvdHi' ? BT.prevMax(F.cvd, len) : kind === 'cvdLo' ? BT.prevMin(F.cvd, len) : null;
+      }
+      return F.cache[key];
+    };
+    return F;
+  };
+
+  /* ---------- the rules ----------
+     Each rule looks at finished candle i and answers null or { side: +1 long / -1 short, stop }.
+     The simulator then opens at the next candle's open with target = entry + side * rr * risk. */
+  BT.STRATS = {
+    /* Liquidity sweep and reclaim: price pokes through the lowest low of the last `look` candles
+       (where stops and liquidations rest), cannot stay there and closes back above it, and the
+       candle's delta shows buyers were the aggressors. Mirror image for shorts. */
+    sweep: {
+      name: 'Sweep and reclaim',
+      defaults: { look: 20, buf: 0.1, delta: 1, trend: 0, vol: 0 },
+      signal: function (F, i, p) {
+        const B = F.B, ll = F.get('ll', p.look)[i], hh = F.get('hh', p.look)[i], a = F.atr[i];
+        if (!(a > 0) || !(ll > 0)) return null;
+        const d = F.delta[i], volOk = !p.vol || B.v[i] >= p.vol * F.volAvg[i];
+        let tr = 0;
+        if (p.trend) { const e = F.get('ema', p.trend)[i]; if (!(e > 0)) return null; tr = B.c[i] > e ? 1 : -1; }
+        if (B.l[i] < ll && B.c[i] > ll && B.c[i] > B.o[i] && (!p.delta || d > 0) && volOk && tr >= 0) return { side: 1, stop: B.l[i] - p.buf * a };
+        if (B.h[i] > hh && B.c[i] < hh && B.c[i] < B.o[i] && (!p.delta || d < 0) && volOk && tr <= 0) return { side: -1, stop: B.h[i] + p.buf * a };
+        return null;
+      }
+    },
+    /* Breakout with order flow behind it: a close beyond the last `look` candles' range on
+       above-average volume, with delta pointing the same way. */
+    breakout: {
+      name: 'Breakout with delta',
+      defaults: { look: 20, buf: 0.1, vol: 1.5, trend: 0, trend2: 0, stopAtr: 1.5 },
+      signal: function (F, i, p) {
+        const B = F.B, ll = F.get('ll', p.look)[i], hh = F.get('hh', p.look)[i], a = F.atr[i];
+        if (!(a > 0) || !(ll > 0)) return null;
+        const d = F.delta[i], volOk = !p.vol || B.v[i] >= p.vol * F.volAvg[i];
+        let tr = 0;
+        if (p.trend) {
+          const e = F.get('ema', p.trend)[i]; if (!(e > 0)) return null;
+          tr = B.c[i] > e ? 1 : -1;
+          /* with a second, slower average the three must be stacked: price beyond the fast one, the fast one beyond the slow one */
+          if (p.trend2) { const e2 = F.get('ema', p.trend2)[i]; if (!(e2 > 0)) return null; if (tr > 0 ? !(e > e2) : !(e < e2)) return null; }
+        }
+        /* level: the edge of the range that was broken, for rules that wait for price to come back to it */
+        if (B.c[i] > hh && d > 0 && volOk && tr >= 0) return { side: 1, stop: Math.max(B.l[i] - p.buf * a, B.c[i] - p.stopAtr * a), level: hh };
+        if (B.c[i] < ll && d < 0 && volOk && tr <= 0) return { side: -1, stop: Math.min(B.h[i] + p.buf * a, B.c[i] + p.stopAtr * a), level: ll };
+        return null;
+      }
+    },
+    /* Pullback in a trend: price above the slow average, dips to the fast average, and closes
+       back up with buying delta. Mirror image in a downtrend. */
+    pullback: {
+      name: 'Trend pullback',
+      defaults: { fast: 20, slow: 200, buf: 0.1, delta: 1 },
+      signal: function (F, i, p) {
+        const B = F.B, ef = F.get('ema', p.fast)[i], es = F.get('ema', p.slow)[i], a = F.atr[i];
+        if (!(a > 0) || !(es > 0)) return null;
+        const d = F.delta[i];
+        if (ef > es && B.c[i] > es && B.l[i] <= ef && B.c[i] > ef && B.c[i] > B.o[i] && (!p.delta || d > 0)) return { side: 1, stop: B.l[i] - p.buf * a };
+        if (ef < es && B.c[i] < es && B.h[i] >= ef && B.c[i] < ef && B.c[i] < B.o[i] && (!p.delta || d < 0)) return { side: -1, stop: B.h[i] + p.buf * a };
+        return null;
+      }
+    },
+    /* Delta divergence at an extreme: a new low in price while cumulative delta stays above its
+       own recent low (sellers are no longer pushing), confirmed by an up close. */
+    diverge: {
+      name: 'Delta divergence',
+      defaults: { look: 20, buf: 0.1, trend: 0 },
+      signal: function (F, i, p) {
+        const B = F.B, ll = F.get('ll', p.look)[i], hh = F.get('hh', p.look)[i], a = F.atr[i];
+        if (!(a > 0) || !(ll > 0)) return null;
+        const cl = F.get('cvdLo', p.look)[i], ch = F.get('cvdHi', p.look)[i];
+        let tr = 0;
+        if (p.trend) { const e = F.get('ema', p.trend)[i]; if (!(e > 0)) return null; tr = B.c[i] > e ? 1 : -1; }
+        if (B.l[i] < ll && F.cvd[i] > cl && B.c[i] > B.o[i] && tr >= 0) return { side: 1, stop: B.l[i] - p.buf * a };
+        if (B.h[i] > hh && F.cvd[i] < ch && B.c[i] < B.o[i] && tr <= 0) return { side: -1, stop: B.h[i] + p.buf * a };
+        return null;
+      }
+    }
+  };
+
+  /* ---------- costs ----------
+     fees are fractions of the traded value: entry and stop are market orders (taker), the target
+     is a resting order (maker). slip is extra on a stop. spread is in price units, paid once. */
+  BT.COSTS = {
+    binance: { label: 'Exchange fees', entry: 0.0005, tp: 0.0002, sl: 0.0005, slip: 0.0001, spread: 0 },
+    broker: { label: 'Broker spread', entry: 0, tp: 0, sl: 0, slip: 0, spread: 0 },
+    none: { label: 'No costs', entry: 0, tp: 0, sl: 0, slip: 0, spread: 0 }
+  };
+
+  /* ---------- simulator ---------- */
+  /* Options beyond the basics:
+     minRisk   a stop closer than this many price units means no trade (costs would eat the trade);
+     allow     allow(time) false means no new trade then (market hours);
+     cooldown  after a stop, no trade on the same side for this many candles;
+     retest    do not chase: rest an order at the broken level (signal.level) for this many candles
+               and trade only if price comes back through it. One resting order at a time. */
+  BT.simulate = function (F, X, strat, params, o) {
+    const B = F.B, S = BT.STRATS[strat], p = Object.assign({}, S.defaults, params || {});
+    const rr = o.rr || 2, cost = o.cost || BT.COSTS.binance, maxHold = o.maxHold || 48;
+    const floor = o.floor === undefined ? 1 : o.floor, maxRisk = o.maxRisk === undefined ? 3 : o.maxRisk, minPct = o.minRiskPct || 0, minRisk = o.minRisk || 0;
+    const from = Math.max(o.from || 0, 210), to = Math.min(o.to === undefined ? B.n : o.to, B.n);
+    const allow = o.allow || null, cool = o.cooldown || 0, wait = o.retest || 0;
+    const E = X || B, step = X ? Math.round((X.t[1] - X.t[0])) : M15;
+    const trades = [];
+    trades.orders = 0; trades.unfilled = 0;
+    let i = from, stopSide = 0, stopT = -Infinity;
+    while (i < to - 1) {
+      if (allow && !allow(B.t[i])) { i++; continue; }
+      const s = S.signal(F, i, p);
+      if (!s) { i++; continue; }
+      const e = i + 1, a = F.atr[i], limit = wait > 0 && s.level > 0;
+      /* the plan: straight in at the next candle's open, or a resting order at the level that was broken */
+      const entry = limit ? s.level : B.o[e];
+      let stop = s.stop, risk = (entry - stop) * s.side;
+      /* a stop closer than `floor` ATRs is moved out to that distance, so costs stay small next to the risk */
+      if (risk < floor * a) { risk = floor * a; stop = entry - s.side * risk; }
+      /* no trade across a gap in the candles (a weekend), and none in a market too quiet to cover its costs */
+      if (!(risk > 0) || risk > maxRisk * a || risk < minPct * entry || risk < minRisk || B.t[e] - B.t[i] !== M15) { i++; continue; }
+      if (allow && !allow(B.t[e])) { i++; continue; }
+      /* not the same side again straight after a stop */
+      if (cool && s.side === stopSide && B.t[e] < stopT + cool * M15) { i++; continue; }
+      const target = entry + s.side * rr * risk;
+      let tIn = B.t[e], j = BT.indexAt(E, tIn), exit = NaN, why = '', tOut = 0, fillBar = false;
+      if (j >= E.n || E.t[j] !== tIn) { i++; continue; }
+      if (limit) {
+        /* the order rests from the close of the signal candle; it fills only if price trades through the level */
+        const until = tIn + wait * M15;
+        let hit = -1;
+        trades.orders++;
+        for (; j < E.n && E.t[j] < until; j++) {
+          if (allow && !allow(E.t[j])) break;
+          if (s.side > 0 ? E.l[j] < entry : E.h[j] > entry) { hit = j; break; }
+        }
+        if (hit < 0) {
+          /* the data ended with the order still resting: reported, not counted */
+          if (j >= E.n && E.t[E.n - 1] + step < until) { trades.pending = { i: i, side: s.side, entry: entry, stop: stop, target: target, until: until }; trades.orders--; break; }
+          trades.unfilled++;
+          i += wait; continue;                 /* cancelled after `wait` candles; nothing new is placed while it rests */
+        }
+        tIn = E.t[hit]; fillBar = true;
+      }
+      const tMax = tIn + maxHold * M15;
+      for (; j < E.n; j++) {
+        if (E.t[j] >= tMax) { exit = E.o[j]; why = 'time'; tOut = E.t[j]; break; }
+        const lo = E.l[j], hi = E.h[j], op = E.o[j];
+        if (fillBar) {
+          /* the candle in which the order filled: what happened after the fill is not known, so only a stop is counted */
+          fillBar = false;
+          if (s.side > 0 ? lo <= stop : hi >= stop) { exit = stop; why = 'sl'; }
+        } else if (s.side > 0) {
+          if (op <= stop) { exit = op; why = 'sl'; }
+          else if (lo <= stop) { exit = stop; why = 'sl'; }
+          else if (hi >= target) { exit = target; why = 'tp'; }
+        } else {
+          if (op >= stop) { exit = op; why = 'sl'; }
+          else if (hi >= stop) { exit = stop; why = 'sl'; }
+          else if (lo <= target) { exit = target; why = 'tp'; }
+        }
+        if (why) { tOut = E.t[j] + step; break; }
+      }
+      if (!why) {                            /* data ended while the trade was open: not counted, only reported */
+        const last = E.c[E.n - 1];
+        trades.open = { i: i, tIn: tIn, side: s.side, entry: entry, stop: stop, target: target, risk: risk, last: last, rNow: (last - entry) * s.side / risk };
+        break;
+      }
+      const gross = (exit - entry) * s.side;
+      /* a resting entry order pays the maker rate, like the target */
+      const fee = entry * (limit ? cost.tp : cost.entry) + exit * (why === 'tp' ? cost.tp : cost.sl + cost.slip) + cost.spread;
+      trades.push({ i: i, tIn: tIn, tOut: tOut, side: s.side, entry: entry, stop: stop, target: target, exit: exit, why: why,
+        risk: risk, rg: gross / risk, r: (gross - fee) / risk, pct: (gross - fee) / entry, riskPct: risk / entry });
+      if (why === 'sl') { stopSide = s.side; stopT = tOut; }
+      /* the next signal may come from the candle in which this trade ended, or later */
+      const k = BT.indexAt(B, tOut - M15);
+      i = Math.max(i + 1, k);
+    }
+    return trades;
+  };
+
+  /* ---------- statistics ---------- */
+  BT.stats = function (trades) {
+    const n = trades.length, out = { n: n, wins: 0, wr: 0, sumR: 0, avgR: 0, avgRg: 0, pf: 0, maxDD: 0, streak: 0, t: 0, long: 0, longR: 0, short: 0, shortR: 0, tp: 0, sl: 0, time: 0, avgRiskPct: 0, hours: 0 };
+    if (!n) return out;
+    let gp = 0, gl = 0, cum = 0, peak = 0, dd = 0, st = 0, sum2 = 0, sumG = 0, rp = 0, hrs = 0;
+    for (const x of trades) {
+      out.sumR += x.r; sumG += x.rg; sum2 += x.r * x.r; rp += x.riskPct; hrs += (x.tOut - x.tIn) / 36e5;
+      if (x.r > 0) { out.wins++; gp += x.r; st = 0; } else { gl -= x.r; st++; if (st > out.streak) out.streak = st; }
+      cum += x.r; if (cum > peak) peak = cum; if (peak - cum > dd) dd = peak - cum;
+      if (x.side > 0) { out.long++; out.longR += x.r; } else { out.short++; out.shortR += x.r; }
+      out[x.why]++;
+    }
+    out.wr = out.wins / n; out.avgR = out.sumR / n; out.avgRg = sumG / n; out.pf = gl > 0 ? gp / gl : gp > 0 ? Infinity : 0; out.maxDD = dd;
+    const sd = Math.sqrt(Math.max(0, sum2 / n - out.avgR * out.avgR));
+    out.t = sd > 0 ? out.avgR / (sd / Math.sqrt(n)) : 0;
+    out.avgRiskPct = rp / n; out.hours = hrs / n;
+    return out;
+  };
+  /* growth of an account that risks the same fraction of itself on every trade */
+  BT.equity = function (trades, riskFrac) {
+    const f = riskFrac || 0.01, pts = [];
+    let eq = 1, peak = 1, dd = 0;
+    for (const x of trades) {
+      eq *= 1 + f * x.r;
+      if (eq > peak) peak = eq;
+      if (1 - eq / peak > dd) dd = 1 - eq / peak;
+      pts.push({ t: x.tOut, eq: eq });
+    }
+    return { pts: pts, total: eq - 1, maxDD: dd };
+  };
+  /* small seeded generator so that resampling gives the same answer every run */
+  BT.rng = function (seed) {
+    let s = seed >>> 0 || 1;
+    return function () { s += 0x6D2B79F5; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  };
+  /* how sure is the average? resample the trades with replacement */
+  BT.boot = function (trades, iters, seed) {
+    const n = trades.length, rnd = BT.rng(seed || 7), means = new Float64Array(iters || 2000);
+    if (!n) return { lo: 0, mid: 0, hi: 0, pPos: 0 };
+    let pos = 0;
+    for (let k = 0; k < means.length; k++) {
+      let s = 0;
+      for (let q = 0; q < n; q++) s += trades[(rnd() * n) | 0].r;
+      means[k] = s / n; if (s > 0) pos++;
+    }
+    means.sort();
+    return { lo: means[Math.floor(means.length * 0.05)], mid: means[means.length >> 1], hi: means[Math.floor(means.length * 0.95)], pPos: pos / means.length };
+  };
+  /* The same stops and targets opened at random moments: what the exit rules earn with no skill. */
+  BT.randomBench = function (F, X, base, o, runs, seed) {
+    const B = F.B, rnd = BT.rng(seed || 11), res = [];
+    if (!base.length) return { mean: 0, lo: 0, hi: 0, beat: 0 };
+    const from = Math.max(o.from || 0, 210), to = Math.min(o.to === undefined ? B.n : o.to, B.n);
+    const fake = { name: 'random', defaults: {}, signal: null };
+    BT.STRATS.__rand = fake;
+    for (let r = 0; r < (runs || 100); r++) {
+      /* every base trade is re-drawn: a random candle, the same side and the same risk in ATRs */
+      const picks = new Map();
+      for (const x of base) {
+        const i = from + ((rnd() * (to - from - 2)) | 0);
+        picks.set(i, { side: x.side, k: x.risk / (F.atr[x.i] || x.risk) });
+      }
+      fake.signal = function (F2, i) {
+        const pk = picks.get(i);
+        if (!pk || !(F2.atr[i] > 0)) return null;
+        return { side: pk.side, stop: F2.B.c[i] - pk.side * pk.k * F2.atr[i] };
+      };
+      const tr = BT.simulate(F, X, '__rand', {}, Object.assign({}, o, { floor: 0, maxRisk: 1e9, minRiskPct: 0, allow: null }));
+      if (tr.length) res.push(BT.stats(tr).avgR);
+    }
+    delete BT.STRATS.__rand;
+    res.sort((a, b) => a - b);
+    const mine = BT.stats(base).avgR;
+    return { mean: res.reduce((a, b) => a + b, 0) / (res.length || 1), lo: res[Math.floor(res.length * 0.05)] || 0, hi: res[Math.floor(res.length * 0.95)] || 0,
+      beat: res.filter(v => v < mine).length / (res.length || 1) };
+  };
+
+  BT.byMonth = function (trades) {
+    const m = new Map();
+    for (const x of trades) {
+      const d = new Date(x.tOut), k = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
+      let e = m.get(k);
+      if (!e) { e = { key: k, n: 0, wins: 0, r: 0 }; m.set(k, e); }
+      e.n++; e.r += x.r; if (x.r > 0) e.wins++;
+    }
+    return Array.from(m.values());
+  };
+
+  /* gold's own market is shut from Friday 22:00 UTC to Sunday 23:00 UTC; a broker shows no candles then */
+  BT.goldOpen = function (t) {
+    const d = new Date(t), day = d.getUTCDay(), h = d.getUTCHours();
+    if (day === 6) return false;
+    if (day === 5 && h >= 21) return false;
+    if (day === 0 && h < 23) return false;
+    return true;
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+/* Candle history for the backtest, downloaded by the browser straight from Binance futures.
+   5-minute candles are fetched once; the 15-minute candles the rules read are built from them,
+   so the two can never disagree. Binance refuses calls that carry a foreign Referer. */
+(function (root) {
+  'use strict';
+  const BT = root.GehraiBT, BASE = 'https://fapi.binance.com', M5 = 300000, M15 = 900000;
+  /* futures for BTC and for gold's own contract; spot for PAXG, the gold-backed token that stands in
+     for gold in the years before that contract existed */
+  BT.SRC = {
+    fut: { bases: [BASE], path: '/fapi/v1/klines', limit: 1500 },
+    spot: { bases: ['https://api.binance.com', 'https://data-api.binance.vision'], path: '/api/v3/klines', limit: 1000 }
+  };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  async function getJSON(path, params, base) {
+    const qs = Object.keys(params).map(k => k + '=' + encodeURIComponent(params[k])).join('&');
+    let wait = 1000;
+    for (let tries = 0; tries < 4; tries++) {
+      try {
+        const r = await fetch((base || BASE) + path + '?' + qs, { referrerPolicy: 'no-referrer', cache: 'no-store' });
+        if (r.status === 429 || r.status === 418) { await sleep(Math.min(90, +r.headers.get('retry-after') || 30) * 1000); continue; }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return await r.json();
+      } catch (e) {
+        if (tries === 3) throw e;
+        await sleep(wait); wait *= 2;
+      }
+    }
+    throw new Error('Binance did not answer');
+  }
+  BT.getJSON = getJSON;
+
+  /* every finished 5m candle of `symbol` from startT (or the listing date, if later) to now, or to
+     opt.endT. opt.src picks the market (BT.SRC); a source with a second address falls back to it. */
+  BT.load5m = async function (symbol, startT, onProgress, opt) {
+    opt = opt || {};
+    const src = opt.src || BT.SRC.fut, now = Date.now(), endT = Math.min(opt.endT || Infinity, now - now % M5), rows = [];
+    let t = startT, first = 0, base = 0;
+    while (t < endT) {
+      let part;
+      try { part = await getJSON(src.path, { symbol: symbol, interval: '5m', startTime: t, limit: src.limit }, src.bases[base]); }
+      catch (e) { if (base + 1 < src.bases.length && !rows.length) { base++; continue; } throw e; }
+      if (!Array.isArray(part) || !part.length) break;
+      if (!first) first = +part[0][0];
+      for (const r of part) if (+r[0] + M5 <= endT) rows.push(r);
+      const lastT = +part[part.length - 1][0];
+      if (onProgress) onProgress(Math.min(1, (lastT - first) / Math.max(1, endT - first)));
+      if (part.length < src.limit || lastT + M5 >= endT) break;
+      t = lastT + M5;
+      await sleep(90);
+    }
+    return BT.fromRows(rows);
+  };
+  /* two runs of candles end to end; the second starts after the first ends */
+  BT.concat = function (A, B) {
+    let k = 0;
+    while (k < B.n && A.n && B.t[k] <= A.t[A.n - 1]) k++;
+    const S = BT.bars(A.n + B.n - k);
+    for (const f of ['t', 'o', 'h', 'l', 'c', 'v', 'bv']) { S[f].set(A[f], 0); S[f].set(B[f].subarray(k), A.n); }
+    return S;
+  };
+
+  /* three 5m candles make one 15m candle; an incomplete group is dropped */
+  BT.to15m = function (X) {
+    const idx = [];
+    for (let i = 0; i + 2 < X.n; i++) {
+      if (X.t[i] % M15 === 0 && X.t[i + 1] === X.t[i] + M5 && X.t[i + 2] === X.t[i] + 2 * M5) { idx.push(i); i += 2; }
+    }
+    const B = BT.bars(idx.length);
+    for (let k = 0; k < idx.length; k++) {
+      const i = idx[k];
+      B.t[k] = X.t[i]; B.o[k] = X.o[i]; B.c[k] = X.c[i + 2];
+      B.h[k] = Math.max(X.h[i], X.h[i + 1], X.h[i + 2]); B.l[k] = Math.min(X.l[i], X.l[i + 1], X.l[i + 2]);
+      B.v[k] = X.v[i] + X.v[i + 1] + X.v[i + 2]; B.bv[k] = X.bv[i] + X.bv[i + 1] + X.bv[i + 2];
+    }
+    return B;
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+/* Gehrai backtest runner: which rules are tried, how one is chosen, and the results for the page.
+
+   Backtest and forward test. The rule was chosen once and then locked (BT.FREEZE). Candles before
+   that moment are the backtest. Every trade opened after it is the forward test: same rule, same
+   settings, on prices that did not exist when the rule was chosen. Nothing is re-chosen later.
+
+   Method. The history is cut in two by time. Every candidate rule is scored on the FIRST 70%
+   only; the best one there is "the strategy". The LAST 30% is never looked at while choosing,
+   so what the strategy does on it is an honest test. The same rule and the same settings are
+   used on BTC and on gold. */
+(function (root) {
+  'use strict';
+  const BT = root.GehraiBT;
+  BT.SPLIT = 0.7;
+  BT.RR = 2;
+  /* 23 Dec 2026, 05:30 UTC (11:00 in India): the end of the history the rule was chosen on */
+  BT.FREEZE = Date.UTC(2026, 11, 23, 5, 30);
+  /* 23 Dec 2026, 07:30 UTC (13:00 in India): the second rule, the first one with its mistakes fixed, was locked */
+  BT.FREEZE2 = Date.UTC(2026, 11, 23, 7, 30);
+  /* the rule that was chosen then: its place in BT.CANDIDATES below */
+  BT.FROZEN = 9;
+  BT.before = function (X, t) { return BT.filterBars(X, x => x < t); };
+  /* fixed before any result was seen: reward twice the risk, a stop never closer than 1.5 ATR
+     (a tighter stop is eaten by costs) nor closer than 0.05% of price, no trade with a stop wider
+     than 4 ATR, out after 16 hours */
+  BT.BASE = { rr: 2, maxHold: 64, floor: 1.5, maxRisk: 4, minRiskPct: 0.0005 };
+
+  BT.INSTS = {
+    btc: { key: 'btc', name: 'BTC', symbol: 'BTCUSDT', dec: 1, unit: 'BTC', open: null, spread: 25 },
+    /* the perpetual trades all week, but gold's own market does not: weekend candles are left out,
+       so the rules read the same chart a broker shows for XAUUSD */
+    gold: { key: 'gold', name: 'Gold', symbol: 'XAUUSDT', dec: 2, unit: 'oz', open: BT.goldOpen, spread: 0.3 }
+  };
+  BT.costFor = function (inst, preset) {
+    const c = Object.assign({}, BT.COSTS[preset] || BT.COSTS.broker);
+    if (preset === 'broker') c.spread = BT.INSTS[inst].spread;
+    return c;
+  };
+
+  /* the rules that are tried: few, and fixed before any result was seen */
+  BT.CANDIDATES = [
+    { strat: 'sweep', p: { look: 10 } }, { strat: 'sweep', p: { look: 20 } }, { strat: 'sweep', p: { look: 40 } },
+    { strat: 'sweep', p: { look: 10, trend: 200 } }, { strat: 'sweep', p: { look: 20, trend: 200 } }, { strat: 'sweep', p: { look: 40, trend: 200 } },
+    { strat: 'breakout', p: { look: 20 } }, { strat: 'breakout', p: { look: 40 } },
+    { strat: 'breakout', p: { look: 20, trend: 200 } }, { strat: 'breakout', p: { look: 40, trend: 200 } },
+    { strat: 'pullback', p: { slow: 100 } }, { strat: 'pullback', p: { slow: 200 } },
+    { strat: 'diverge', p: { look: 20 } }, { strat: 'diverge', p: { look: 40 } },
+    { strat: 'diverge', p: { look: 20, trend: 200 } }, { strat: 'diverge', p: { look: 40, trend: 200 } }
+  ];
+  BT.label = function (c) {
+    const p = Object.assign({}, BT.STRATS[c.strat].defaults, c.p);
+    if (c.strat === 'pullback') return 'Trend pullback to the ' + p.fast + '-candle average, ' + p.slow + '-candle trend';
+    return BT.STRATS[c.strat].name + ', ' + p.look + '-candle range' + (p.trend ? ', only with the ' + p.trend + '-candle trend' : '');
+  };
+
+  /* D[inst] = { F (15m features), X (5m candles), cut (index where the unseen part starts) } */
+  BT.prepare = function (X, inst) {
+    const I = BT.INSTS[inst];
+    if (I && I.open) X = BT.filterBars(X, I.open);
+    const B = BT.to15m(X), F = BT.features(B);
+    return { F: F, X: X, cut: Math.floor(B.n * BT.SPLIT), n: B.n, from: B.t[0], cutT: B.t[Math.floor(B.n * BT.SPLIT)], to: B.t[B.n - 1] + 900000 };
+  };
+  /* simulator settings for one market. A rule may carry extras in cand.x:
+     minSpreads  the stop must be at least this many broker spreads away, whatever costs are shown;
+     weekdays    no new trade while gold's own market is shut (the weekend), on any market;
+     cooldown    candles to wait before the same side again after a stop;
+     retest      candles a resting order waits at the broken level. */
+  BT.optsFor = function (inst, preset, x) {
+    const o = Object.assign({}, BT.BASE, { cost: BT.costFor(inst, preset) });
+    if (x) {
+      if (x.minSpreads) o.minRisk = x.minSpreads * BT.INSTS[inst].spread;
+      if (x.weekdays) o.allow = BT.goldOpen;
+      if (x.cooldown) o.cooldown = x.cooldown;
+      if (x.retest) o.retest = x.retest;
+    }
+    return o;
+  };
+  BT.tradesFor = function (D, inst, cand, preset) {
+    const d = D[inst];
+    return BT.simulate(d.F, d.X, cand.strat, cand.p, BT.optsFor(inst, preset, cand.x));
+  };
+  const part = (tr, d, seen) => tr.filter(x => (x.i < d.cut) === seen);
+
+  /* every candidate's trades on every market: sets[k][inst] */
+  BT.tradeSets = function (D, preset) {
+    return BT.CANDIDATES.map(c => { const o = {}; for (const inst of Object.keys(D)) o[inst] = BT.tradesFor(D, inst, c, preset); return o; });
+  };
+  /* one line per candidate: its numbers on the part used for choosing and on the unseen part */
+  BT.compare = function (D, preset, sets) {
+    sets = sets || BT.tradeSets(D, preset);
+    return BT.CANDIDATES.map((c, k) => {
+      const row = { k: k, cand: c, label: BT.label(c), is: {}, oos: {} };
+      for (const inst of Object.keys(D)) {
+        const tr = sets[k][inst];
+        row.is[inst] = BT.stats(part(tr, D[inst], true));
+        row.oos[inst] = BT.stats(part(tr, D[inst], false));
+      }
+      return row;
+    });
+  };
+  /* The choice uses the first part only: among rules with enough trades on every instrument, take
+     the one whose WORSE instrument is best. A rule must work on both, not shine on one. */
+  BT.choose = function (rows) {
+    let best = -1, score = -Infinity;
+    rows.forEach((r, k) => {
+      const insts = Object.keys(r.is);
+      /* enough trades to judge: at least 70 in the first part and 100 in all, on every market (counts only, no results) */
+      if (insts.some(i => r.is[i].n < 70 || r.is[i].n + r.oos[i].n < 100)) return;
+      const s = Math.min.apply(null, insts.map(i => r.is[i].avgR));
+      if (s > score) { score = s; best = k; }
+    });
+    if (best < 0) rows.forEach((r, k) => { const s = Math.min.apply(null, Object.keys(r.is).map(i => r.is[i].avgR)); if (s > score) { score = s; best = k; } });
+    return best;
+  };
+
+  BT.detail = function (D, inst, cand, preset) {
+    const d = D[inst], tr = BT.tradesFor(D, inst, cand, preset), a = part(tr, d, true), b = part(tr, d, false);
+    const out = { inst: inst, trades: tr, all: BT.stats(tr), is: BT.stats(a), oos: BT.stats(b), cut: d.cutT, from: d.from, to: d.to,
+      eq: BT.equity(tr, 0.01), boot: BT.boot(tr, 2000, 7), bootOos: BT.boot(b, 2000, 9), months: BT.byMonth(tr), costs: {} };
+    for (const pr of ['none', 'broker', 'binance']) {
+      const t2 = pr === preset ? tr : BT.tradesFor(D, inst, cand, pr);
+      out.costs[pr] = { all: BT.stats(t2), oos: BT.stats(part(t2, d, false)) };
+    }
+    out.bench = BT.randomBench(d.F, d.X, tr, Object.assign({}, BT.BASE, { cost: BT.costFor(inst, preset) }), 60, 11);
+    out.orders = tr.orders; out.unfilled = tr.unfilled;
+    return out;
+  };
+
+  /* The history replayed the way a forward test runs. At the start of each month the rule that has
+     done best so far is picked, by the same test as BT.choose, from trades that had already closed;
+     it is then traded for that month. A month is left out until some rule has `need` closed trades
+     on every market. Nothing from a month, or from any later one, is used to pick its rule. */
+  BT.walkForward = function (D, preset, sets, need) {
+    sets = sets || BT.tradeSets(D, preset); need = need || 70;
+    const insts = Object.keys(D), avg = a => a.reduce((s, x) => s + x.r, 0) / a.length;
+    const from = Math.min.apply(null, insts.map(i => D[i].from)), to = Math.max.apply(null, insts.map(i => D[i].to));
+    const d0 = new Date(from), months = [], all = {};
+    insts.forEach(i => { all[i] = []; });
+    for (let a = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + 1, 1); a < to;) {
+      const d = new Date(a), b = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+      let best = -1, score = -Infinity;
+      sets.forEach((set, k) => {
+        const past = insts.map(i => set[i].filter(x => x.tOut < a));
+        if (past.some(p => p.length < need)) return;
+        const s = Math.min.apply(null, past.map(avg));
+        if (s > score) { score = s; best = k; }
+      });
+      if (best >= 0) {
+        const m = { t: a, k: best, label: BT.label(BT.CANDIDATES[best]), score: score, by: {} };
+        insts.forEach(i => { const tr = sets[best][i].filter(x => x.tIn >= a && x.tIn < b); m.by[i] = BT.stats(tr); Array.prototype.push.apply(all[i], tr); });
+        months.push(m);
+      }
+      a = b;
+    }
+    const total = {};
+    insts.forEach(i => { total[i] = BT.stats(all[i]); });
+    return { months: months, total: total, need: need };
+  };
+
+  /* The forward test: the locked rule on the whole series, counting only trades opened after the
+     lock. D[inst].live holds the series up to now; a trade still open is reported, not counted. */
+  BT.forward = function (D, inst, preset, rule) {
+    rule = rule || BT.RULES.v1;
+    const d = D[inst].live || D[inst], cand = rule.cand, lock = rule.lock();
+    const tr = BT.simulate(d.F, d.X, cand.strat, cand.p, BT.optsFor(inst, preset, cand.x));
+    /* a trade belongs to the forward test when its signal candle closed at or after the lock */
+    const mine = x => d.F.B.t[x.i] + 900000 >= lock;
+    const list = tr.filter(mine);
+    return { since: lock, to: d.to, trades: list, stats: BT.stats(list), open: tr.open && mine(tr.open) ? tr.open : null, pending: tr.pending && mine(tr.pending) ? tr.pending : null,
+      boot: list.length >= 30 ? BT.boot(list, 2000, 5) : null };
+  };
+
+  /* ---------- the second rule: the first one with its mistakes fixed ----------
+     The first rule's losing trades were studied after the backtest, and five changes were written
+     down before any of them was run. They are applied one after another, in this order: */
+  BT.FIXES = [
+    { key: 'stop', name: 'Stop at least 10 spreads away', x: { minSpreads: 10 } },
+    { key: 'week', name: 'No new trades at the weekend', x: { weekdays: true } },
+    { key: 'cool', name: 'No same side for 2 hours after a stop', x: { cooldown: 8 } },
+    { key: 'stack', name: 'Price, 200 and 800 averages in order', p: { trend2: 800 } },
+    { key: 'retest', name: 'Enter on a retest of the broken level', x: { retest: 4 } }
+  ];
+  BT.fixed = function (count) {
+    const base = BT.CANDIDATES[BT.FROZEN], c = { strat: base.strat, p: Object.assign({}, base.p), x: {} };
+    BT.FIXES.slice(0, count === undefined ? BT.FIXES.length : count).forEach(f => { Object.assign(c.p, f.p || {}); Object.assign(c.x, f.x || {}); });
+    return c;
+  };
+  /* Both rules, each with the moment it was locked. v2's fixes came out of the same year the
+     backtest covers, so its backtest is not a test; only trades after its lock are. */
+  BT.RULES = {
+    v1: { key: 'v1', name: 'Original rule', cand: BT.CANDIDATES[BT.FROZEN], lock: () => BT.FREEZE },
+    v2: { key: 'v2', name: 'Fixed rule', cand: BT.fixed(), lock: () => BT.FREEZE2 }
+  };
+  /* one line per step: the original rule, then each fix added to the ones before it */
+  BT.fixSteps = function (D, preset) {
+    const rows = [];
+    for (let k = 0; k <= BT.FIXES.length; k++) {
+      const cand = BT.fixed(k), row = { k: k, name: k ? BT.FIXES[k - 1].name : 'Original rule', by: {} };
+      for (const inst of Object.keys(D)) {
+        const tr = BT.tradesFor(D, inst, cand, preset);
+        row.by[inst] = { all: BT.stats(tr), is: BT.stats(part(tr, D[inst], true)), oos: BT.stats(part(tr, D[inst], false)), orders: tr.orders, unfilled: tr.unfilled };
+      }
+      rows.push(row);
+    }
+    return rows;
+  };
+  /* ---------- the years before ----------
+     Neither rule was chosen or fixed with anything before 11 Dec 2025, so 2024 and 2025 are a test
+     both rules meet for the first time. BTC is the same contract. Gold's contract did not exist
+     yet, so gold is read from PAXG, a gold-backed token on Binance spot: the same price to within
+     a fraction of a percent, far thinner trading. L = { btc: prepared, goldOld: prepared or null }. */
+  BT.LONG_START = Date.UTC(2024, 0, 1);
+  BT.longRun = function (L, D, preset) {
+    const out = { years: [], by: {}, parts: {} }, yearOf = t => new Date(t).getUTCFullYear(), seen = new Set();
+    for (const key of Object.keys(BT.RULES)) {
+      const cand = BT.RULES[key].cand, by = {};
+      const run = (d, inst) => BT.simulate(d.F, d.X, cand.strat, cand.p, BT.optsFor(inst, preset, cand.x)).map(x => Object.assign({ y: yearOf(d.F.B.t[x.i]) }, x));
+      const sets = { btc: run(L.btc, 'btc'), gold: (L.goldOld ? run(L.goldOld, 'gold') : []).concat(run(D.gold, 'gold')) };
+      for (const inst of Object.keys(sets)) {
+        by[inst] = { all: BT.stats(sets[inst]), before: BT.stats(sets[inst].filter(x => x.y < 2026)), years: {} };
+        for (const x of sets[inst]) seen.add(x.y);
+      }
+      out.by[key] = by; out.parts[key] = sets;
+    }
+    out.years = Array.from(seen).sort();
+    for (const key of Object.keys(out.by)) for (const inst of Object.keys(out.by[key])) for (const y of out.years) out.by[key][inst].years[y] = BT.stats(out.parts[key][inst].filter(x => x.y === y));
+    out.from = { btc: L.btc.from, gold: L.goldOld ? L.goldOld.from : D.gold.from };
+    out.goldSwitch = D.gold.from;
+    return out;
+  };
+
+  BT.runFixed = function (D, preset) {
+    const rule = BT.RULES.v2, detail = {};
+    for (const inst of Object.keys(D)) detail[inst] = BT.detail(D, inst, rule.cand, preset);
+    return { preset: preset, cand: rule.cand, label: 'the original breakout rule with five fixes', detail: detail, steps: BT.fixSteps(D, preset) };
+  };
+
+  BT.runAll = function (D, preset, fixed) {
+    const sets = BT.tradeSets(D, preset), rows = BT.compare(D, preset, sets);
+    const k = fixed === undefined || fixed === null ? BT.choose(rows) : fixed, cand = BT.CANDIDATES[k], detail = {};
+    for (const inst of Object.keys(D)) detail[inst] = BT.detail(D, inst, cand, preset);
+    const insts = Object.keys(D), worstFirst = Math.min.apply(null, insts.map(i => rows[k].is[i].avgR));
+    return { preset: preset, rows: rows, chosen: k, cand: cand, label: BT.label(cand), detail: detail, worstFirst: worstFirst, wf: BT.walkForward(D, preset, sets) };
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+/* Gehrai backtest page: downloads the history, runs the rules, and lays the results out. */
+(function (root) {
+  'use strict';
+  const BT = root.GehraiBT, $ = id => document.getElementById(id);
+  const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined) n.textContent = txt; return n; };
+  /* gold's perpetual was listed on Binance in December 2025; BTC is tested over the same window */
+  const START = Date.UTC(2025, 11, 11), KEY = 'gehrai.bt.v1';
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  /* R holds the results of both rules: R.v1 the original, R.v2 the same rule with its mistakes fixed */
+  const ST = BT.state = { preset: 'broker', rule: 'v2', D: null, R: null, blocked: false };
+  try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (BT.COSTS[s.preset]) ST.preset = s.preset; if (BT.RULES[s.rule]) ST.rule = s.rule; } catch (e) {}
+  const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ preset: ST.preset, rule: ST.rule })); } catch (e) {} };
+
+  /* a result that rounds to nothing carries no sign */
+  const fR = (v, d) => { const a = Math.abs(v).toFixed(d === undefined ? 2 : d); return (+a === 0 ? '' : v > 0 ? '+' : '\u2212') + a + 'R'; };
+  const fPct = v => Math.round(v * 100) + '%';
+  const fDay = t => { const d = new Date(t); return d.getUTCDate() + ' ' + MON[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); };
+  const fDT = t => { const d = new Date(t), p = n => (n < 10 ? '0' : '') + n; return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+  const nf = (v, dec) => v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const cls = v => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+  const nTrades = n => n + (n === 1 ? ' trade' : ' trades');
+  const fHeld = ms => { const m = Math.round(ms / 60000); return m < 60 ? m + ' min' : (m / 60).toFixed(1) + ' h'; };
+  const fLock = t => { const d = new Date(t), p = n => (n < 10 ? '0' : '') + n; return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear() + ' at ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+  const pressed = (groupId, v) => $(groupId).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+
+  /* ---------- the rule in plain words ---------- */
+  function steps(c) {
+    const p = Object.assign({}, BT.STRATS[c.strat].defaults, c.p), x = c.x || {}, o = [], B = BT.BASE, G = BT.INSTS;
+    if (c.strat === 'sweep') {
+      o.push('Take the last ' + p.look + ' finished 15-minute candles and mark their lowest low and their highest high. Stops and liquidations collect just beyond these two levels: they are the bright bands on the Gehrai heatmap.');
+      o.push('Buy when a candle dips below that low but closes back above it, closes higher than it opened, and its delta is positive (more market buying than selling inside the candle). Sell short on the mirror image at the high.');
+    } else if (c.strat === 'breakout') {
+      o.push('Take the last ' + p.look + ' finished 15-minute candles and mark their lowest low and their highest high.');
+      o.push((x.retest ? 'A buy signal is' : 'Buy when') + ' a candle ' + (x.retest ? 'that closes' : 'closes') + ' above that high on at least ' + p.vol + ' times the usual volume ' + (x.retest ? 'with positive delta' : 'and its delta is positive') + ' (more market buying than selling). ' + (x.retest ? 'A sell signal is' : 'Sell short on') + ' the mirror image below the low.');
+    } else if (c.strat === 'pullback') {
+      o.push('Read the trend from two averages of the close: the ' + p.fast + '-candle average above the ' + p.slow + '-candle average, with price above both, is an uptrend. The reverse is a downtrend.');
+      o.push('In an uptrend, buy when a candle dips to the ' + p.fast + '-candle average, closes back above it, closes higher than it opened, and its delta is positive. In a downtrend, sell short on the mirror image.');
+    } else {
+      o.push('Take the last ' + p.look + ' finished 15-minute candles and mark their lowest low and highest high, and do the same for cumulative delta (the running total of market buying minus market selling).');
+      o.push('Buy when price makes a new low but cumulative delta does not, and the candle closes higher than it opened: sellers pushed price down without adding pressure. Sell short on the mirror image at a new high.');
+    }
+    if (p.trend && p.trend2) o.push('Trade with the trend only: buy when price is above its ' + p.trend + '-candle average and that average is above the ' + p.trend2 + '-candle one; sell short when all three are the other way round. When they are tangled the market is going sideways, and there is no trade.');
+    else if (p.trend) o.push('Only buy while price is above its ' + p.trend + '-candle average, and only sell short while it is below it.');
+    const stopRule = 'never closer than ' + B.floor + ' times the average candle range (ATR 14). Skip the trade if the stop would be wider than ' + B.maxRisk + ' times that range'
+      + (x.minSpreads ? ', or closer than ' + x.minSpreads + ' broker spreads ($' + x.minSpreads * G.btc.spread + ' on BTC, $' + x.minSpreads * G.gold.spread + ' on gold): the spread would eat too much of the trade.' : ', or closer than ' + (B.minRiskPct * 100) + '% of the price.');
+    if (x.retest) o.push('Do not chase the breakout. Leave an order at the level that was broken (the old high for a buy, the old low for a sell) for ' + x.retest * 15 + ' minutes and trade only if price comes back through it; otherwise cancel it. Put the stop just beyond the far end of the signal candle, but ' + stopRule);
+    else o.push('Enter at the open of the next candle. Put the stop just beyond the far end of the signal candle, but ' + stopRule);
+    o.push('Set the target at ' + B.rr + ' times the stop distance, so each trade risks 1 to make ' + B.rr + '.');
+    if (x.weekdays) o.push('No new trade at the weekend, on BTC as well as gold (from Friday 21:00 to Sunday 23:00 UTC).');
+    if (x.cooldown) o.push('After a stop, do not trade the same side again for ' + x.cooldown / 4 + ' hours.');
+    o.push('Close the trade after ' + (B.maxHold / 4) + ' hours if neither is hit. Hold one trade at a time. Gold is read without its weekend candles, the way a broker\u2019s XAUUSD chart shows it.');
+    return o;
+  }
+
+  /* ---------- drawing ---------- */
+  function drawEquity(cv, d) {
+    const dpr = Math.min(2, root.devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const css = getComputedStyle(document.documentElement), col = n => css.getPropertyValue(n).trim();
+    const NUM = '"Barlow Condensed", Bahnschrift, "Arial Narrow", sans-serif', UI = '"Barlow Semi Condensed", Bahnschrift, "Segoe UI", sans-serif';
+    const L = 12, Rr = 58, T = 14, Bm = 24, pw = w - L - Rr, ph = h - T - Bm;
+    let cum = 0, lo = 0, hi = 0;
+    const pts = d.trades.map(x => { cum += x.r; if (cum < lo) lo = cum; if (cum > hi) hi = cum; return [x.tOut, cum]; });
+    const span = Math.max(1, hi - lo), y0 = lo - span * 0.08, y1 = hi + span * 0.08;
+    const X = t => L + (t - d.from) / (d.to - d.from) * pw, Y = v => T + (y1 - v) / (y1 - y0) * ph;
+    /* the part of history the rule never saw while it was being chosen */
+    const xc = X(d.cut);
+    ctx.fillStyle = 'rgba(255,209,102,.07)'; ctx.fillRect(xc, T, L + pw - xc, ph);
+    ctx.fillStyle = col('--amber'); ctx.fillRect(Math.round(xc), T, 1, ph);
+    ctx.font = '400 13px ' + UI; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+    if (L + pw - xc > 150) ctx.fillText(d.seen ? 'last 30% of the year' : 'never seen while choosing', xc + 8, T + 4);
+    /* scale */
+    const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find(s => span / s <= 5) || 1000;
+    ctx.font = '500 13px ' + NUM; ctx.textBaseline = 'middle';
+    for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) {
+      const y = Math.round(Y(v)) + 0.5;
+      ctx.strokeStyle = v === 0 ? col('--line2') : col('--line'); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + pw, y); ctx.stroke();
+      ctx.fillStyle = col('--muted'); ctx.fillText((v > 0 ? '+' : v < 0 ? '\u2212' : '') + Math.abs(v) + 'R', L + pw + 8, y);
+    }
+    ctx.textBaseline = 'top'; ctx.textAlign = 'center';
+    const d0 = new Date(d.from);
+    for (let m = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + 1, 1)); +m < d.to; m = new Date(Date.UTC(m.getUTCFullYear(), m.getUTCMonth() + 1, 1))) {
+      const x = X(+m);
+      ctx.fillStyle = col('--line'); ctx.fillRect(Math.round(x), T + ph, 1, 4);
+      if (m.getUTCMonth() % 2 === 0 || pw > 520) { ctx.fillStyle = col('--muted'); ctx.fillText(MON[m.getUTCMonth()], x, T + ph + 7); }
+    }
+    if (!pts.length) return;
+    ctx.strokeStyle = col('--ice'); ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(X(d.from), Y(0));
+    for (const p of pts) ctx.lineTo(X(p[0]), Y(p[1]));
+    ctx.stroke();
+    const last = pts[pts.length - 1];
+    ctx.fillStyle = last[1] >= 0 ? col('--buy') : col('--sell');
+    ctx.beginPath(); ctx.arc(X(last[0]), Y(last[1]), 3.5, 0, 6.3); ctx.fill();
+  }
+
+  /* ---------- sections ---------- */
+  function verdict(inst, d) {
+    const I = BT.INSTS[inst], a = d.all, o = d.oos;
+    let kind = 'bad', say = 'It lost on the part of history it had never seen.';
+    if (o.n < 30) { kind = 'unsure'; say = 'Too few trades on the unseen part to judge it.'; }
+    else if (o.avgR > 0 && d.bootOos.lo > 0) { kind = 'good'; say = 'It kept working on the part of history it had never seen.'; }
+    else if (o.avgR > 0) { kind = 'unsure'; say = 'It stayed slightly ahead on the unseen part, but by a margin that luck alone can produce.'; }
+    const box = el('div', 'verdict ' + kind), h = el('h3', '', I.name);
+    h.appendChild(el('small', '', I.symbol + ' perpetual, ' + fDay(d.from) + ' to ' + fDay(d.to - 1)));
+    box.appendChild(h);
+    const dl = el('dl', 'big');
+    const add = (k, v, c) => { const w = el('div'); w.appendChild(el('dt', '', k)); w.appendChild(el('dd', c || '', v)); dl.appendChild(w); };
+    add('Trades', String(a.n)); add('Won', fPct(a.wr)); add('Average per trade', fR(a.avgR), cls(a.avgR)); add('All trades together', fR(a.sumR, 1), cls(a.sumR));
+    box.appendChild(dl);
+    box.appendChild(el('p', 'say', say));
+    box.appendChild(el('p', 'why', 'Unseen part: ' + o.n + ' trades, ' + fPct(o.wr) + ' won, ' + fR(o.avgR) + ' per trade after costs. '
+      + (a.n < 100 ? 'Fewer than 100 trades in all, so treat every number here as rough.' : 'With 1 to ' + BT.BASE.rr + ', a rule must win more than ' + Math.round(100 / (1 + BT.BASE.rr)) + '% of the time just to cover its losses, before costs.')));
+    return box;
+  }
+
+  /* the fixed rule: its backtest is on the year the fixes came from, so it is never called a pass */
+  function verdictFixed(inst, d, was) {
+    const I = BT.INSTS[inst], a = d.all;
+    const box = el('div', 'verdict ' + (a.avgR > 0 || !a.n ? 'unsure' : 'bad')), h = el('h3', '', I.name);
+    h.appendChild(el('small', '', I.symbol + ' perpetual, ' + fDay(d.from) + ' to ' + fDay(d.to - 1)));
+    box.appendChild(h);
+    const dl = el('dl', 'big');
+    const add = (k, v, c) => { const w = el('div'); w.appendChild(el('dt', '', k)); w.appendChild(el('dd', c || '', v)); dl.appendChild(w); };
+    add('Trades', String(a.n)); add('Won', a.n ? fPct(a.wr) : '--'); add('Average per trade', a.n ? fR(a.avgR) : '--', cls(a.avgR)); add('All trades together', a.n ? fR(a.sumR, 1) : '--', cls(a.sumR));
+    box.appendChild(dl);
+    box.appendChild(el('p', 'say', !a.n ? 'No trade passed the fixed rule in this period, so there is nothing to judge.'
+      : (a.avgR > 0 ? 'Ahead on the year its fixes were taken from. That was expected, and it is not yet a test.' : 'Still losing, even on the year its fixes were taken from.')
+      + (a.n < 100 ? ' Fewer than 100 trades, so every number here is rough.' : '')));
+    box.appendChild(el('p', 'why', 'Original rule on the same candles: ' + was.all.n + ' trades, ' + fPct(was.all.wr) + ' won, ' + fR(was.all.avgR) + ' per trade. Fixed rule in the first 70% of the year: ' + fR(d.is.avgR) + ' over ' + nTrades(d.is.n)
+      + '; in the last 30%: ' + fR(d.oos.avgR) + ' over ' + nTrades(d.oos.n) + '.'));
+    return box;
+  }
+
+  function column(inst, d, R) {
+    const I = BT.INSTS[inst], box = el('div', 'col');
+    box.appendChild(el('h3', '', I.name + ': the backtest, trade by trade'));
+    const fig = el('div', 'fig'), cv = el('canvas');
+    cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', I.name + ' running total of trade results in R, ending at ' + fR(d.all.sumR, 1));
+    fig.appendChild(cv);
+    const cap = el('p', '', 'Running total of all trades, in R, after costs. ');
+    cap.appendChild(el('i', '', 'Amber'));
+    cap.appendChild(document.createTextNode(' marks the last 30% of history.'));
+    fig.appendChild(cap);
+    box.appendChild(fig);
+    d.cv = cv;
+
+    const tb = el('table', 'stats'), head = el('tr');
+    ['', 'Whole period', 'First 70%', d.seen ? 'Last 30%' : 'Last 30%, unseen'].forEach((t, k) => head.appendChild(el('th', k === 0 ? 'l' : k === 3 ? 'unseen' : '', t)));
+    tb.appendChild(el('thead')).appendChild(head);
+    const body = tb.appendChild(el('tbody')), parts = [d.all, d.is, d.oos];
+    const row = (name, f, colour) => {
+      const tr = el('tr'); tr.appendChild(el('td', 'l', name));
+      parts.forEach((s, k) => { const v = f(s), td = el('td', k === 2 ? 'unseen' : '', v.t !== undefined ? v.t : v); if (colour && v.c) td.classList.add(v.c); tr.appendChild(td); });
+      body.appendChild(tr);
+    };
+    row('Trades', s => String(s.n));
+    row('Won', s => s.n ? fPct(s.wr) : '--');
+    row('Average per trade', s => ({ t: s.n ? fR(s.avgR) : '--', c: cls(s.avgR) }), true);
+    row('Before costs', s => (s.n ? fR(s.avgRg) : '--'));
+    row('All trades together', s => ({ t: fR(s.sumR, 1), c: cls(s.sumR) }), true);
+    row('Gains divided by losses', s => (s.n ? (isFinite(s.pf) ? s.pf.toFixed(2) : 'no losses') : '--'));
+    row('Deepest fall from a peak', s => '\u2212' + s.maxDD.toFixed(1) + 'R');
+    row('Longest run of losses', s => String(s.streak));
+    row('Ended at target, stop, time limit', s => (s.n ? fPct(s.tp / s.n) + ', ' + fPct(s.sl / s.n) + ', ' + fPct(s.time / s.n) : '--'));
+    row('Longs and shorts, average', s => (s.long ? fR(s.longR / s.long) : '--') + ' and ' + (s.short ? fR(s.shortR / s.short) : '--'));
+    row('Usual stop distance', s => (s.n ? (s.avgRiskPct * 100).toFixed(2) + '% of price' : '--'));
+    row('Usual time in a trade', s => (s.n ? s.hours.toFixed(1) + ' hours' : '--'));
+    const wrap = el('div', 'tablewrap plain'); wrap.appendChild(tb); box.appendChild(wrap);
+
+    const more = el('div', 'more');
+    const block = (title, fill) => { const b = el('div'); b.appendChild(el('h4', '', title)); const p = el('p'); fill(p); b.appendChild(p); more.appendChild(b); };
+    const txt = (p, t) => p.appendChild(document.createTextNode(t)), num = (p, t, c) => p.appendChild(el('b', c || '', t));
+    block('The same trades under other costs', p => {
+      txt(p, 'Average per trade with no costs '); num(p, fR(d.costs.none.all.avgR), cls(d.costs.none.all.avgR));
+      txt(p, ', with a broker spread of $' + I.spread + ' '); num(p, fR(d.costs.broker.all.avgR), cls(d.costs.broker.all.avgR));
+      txt(p, ', with exchange fees '); num(p, fR(d.costs.binance.all.avgR), cls(d.costs.binance.all.avgR)); txt(p, '.');
+    });
+    block('Against entries at random', p => {
+      txt(p, 'The same stops and targets opened at random moments averaged '); num(p, fR(d.bench.mean), cls(d.bench.mean));
+      txt(p, ' per trade. The rule did better than '); num(p, fPct(d.bench.beat)); txt(p, ' of 60 such random runs.');
+    });
+    block('How sure is the average', p => {
+      txt(p, 'Reshuffling the trades 2,000 times puts the true average between '); num(p, fR(d.boot.lo), cls(d.boot.lo));
+      txt(p, ' and '); num(p, fR(d.boot.hi), cls(d.boot.hi)); txt(p, ' nine times out of ten.');
+    });
+    block('An account risking 1% on every trade', p => {
+      txt(p, 'would have ended '); num(p, (d.eq.total >= 0 ? '+' : '\u2212') + Math.abs(d.eq.total * 100).toFixed(1) + '%', cls(d.eq.total));
+      txt(p, ', after falling as much as '); num(p, (d.eq.maxDD * 100).toFixed(1) + '%'); txt(p, ' from a peak on the way.');
+    });
+    box.appendChild(more);
+
+    const dm = el('details'); dm.appendChild(el('summary', '', 'Month by month'));
+    const mt = el('table'), mh = el('tr');
+    ['Month', 'Trades', 'Won', 'Result'].forEach((t, k) => mh.appendChild(el('th', k ? '' : 'l', t)));
+    mt.appendChild(el('thead')).appendChild(mh);
+    const mb = mt.appendChild(el('tbody'));
+    for (const m of d.months) {
+      const tr = el('tr'), ym = m.key.split('-');
+      tr.appendChild(el('td', 'l', MON[+ym[1] - 1] + ' ' + ym[0])); tr.appendChild(el('td', '', String(m.n))); tr.appendChild(el('td', '', fPct(m.wins / m.n))); tr.appendChild(el('td', cls(m.r), fR(m.r, 1)));
+      mb.appendChild(tr);
+    }
+    const mw = el('div', 'scroll'); mw.appendChild(mt); dm.appendChild(mw); box.appendChild(dm);
+
+    const dt = el('details'); dt.appendChild(el('summary', '', 'The last ' + Math.min(200, d.trades.length) + ' trades'));
+    const tt = el('table'), th = el('tr');
+    ['Opened (your time)', 'Side', 'Result', 'Ended at', 'Entry', 'Stop', 'Target', 'Exit'].forEach((t, k) => th.appendChild(el('th', k ? '' : 'l', t)));
+    tt.appendChild(el('thead')).appendChild(th);
+    const tbd = tt.appendChild(el('tbody'));
+    for (const x of d.trades.slice(-200).reverse()) {
+      const tr = el('tr');
+      tr.appendChild(el('td', 'l', fDT(x.tIn)));
+      tr.appendChild(el('td', x.side > 0 ? 'side-long' : 'side-short', x.side > 0 ? 'Long' : 'Short'));
+      tr.appendChild(el('td', cls(x.r), fR(x.r)));
+      tr.appendChild(el('td', '', x.why === 'tp' ? 'target' : x.why === 'sl' ? 'stop' : 'time limit'));
+      [x.entry, x.stop, x.target, x.exit].forEach(v => tr.appendChild(el('td', '', nf(v, I.dec))));
+      tbd.appendChild(tr);
+    }
+    const tw = el('div', 'scroll'); tw.appendChild(tt); dt.appendChild(tw); box.appendChild(dt);
+    const fw = R.fwd && R.fwd[inst] ? R.fwd[inst].trades : [];
+    const ex = el('button', 'btn export', 'Download all ' + (d.trades.length + fw.length) + ' ' + I.name + ' trades as a spreadsheet file (CSV)');
+    ex.type = 'button';
+    ex.addEventListener('click', () => saveCsv(inst, d, fw, R.key));
+    /* inside the Android app a page cannot save a file, so the button is left out there */
+    if (location.hostname !== 'appassets.androidplatform.net') box.appendChild(ex);
+    return box;
+  }
+
+  /* every trade as a CSV file that Excel and Google Sheets open; times are UTC */
+  function saveCsv(inst, d, fw, key) {
+    const I = BT.INSTS[inst], D = ST.D[inst], iso = t => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+    const lines = ['No,Entry time (UTC),Side,Entry,Stop,Target,Exit time (UTC),Exit price,Ended at,Result (R after costs),Result before costs (R),Part of history'];
+    d.trades.concat(fw || []).forEach((x, k) => lines.push([k + 1, iso(x.tIn), x.side > 0 ? 'Long' : 'Short', x.entry.toFixed(I.dec), x.stop.toFixed(I.dec), x.target.toFixed(I.dec), iso(x.tOut), x.exit.toFixed(I.dec),
+      x.why === 'tp' ? 'Target' : x.why === 'sl' ? 'Stop' : 'Time limit', x.r.toFixed(4), x.rg.toFixed(4), x.tIn >= BT.FREEZE ? 'Forward test' : x.i < D.cut ? 'First 70%' : 'Last 30%'].join(',')));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv' }));
+    a.download = 'Gehrai backtest ' + I.name + ' trades' + (key === 'v2' ? ' fixed rule' : '') + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+
+  /* ---------- forward test: trades opened after the rule was locked ---------- */
+  function forwardCard(inst, f, d) {
+    const I = BT.INSTS[inst], s = f.stats, weekly = d.all.n / Math.max(1, (d.to - d.from) / 6048e5);
+    let kind = 'unsure', say;
+    if (s.n < 30) say = s.n ? 'Too few trades to judge yet: ' + s.n + ' of the 30 needed.' : 'No trade has opened since the lock.';
+    else if (s.avgR > 0 && f.boot.lo > 0) { kind = 'good'; say = 'It is working on prices it had never seen.'; }
+    else if (s.avgR > 0) say = 'It is ahead so far, but by a margin that luck alone can produce.';
+    else { kind = 'bad'; say = 'It is losing on prices it had never seen.'; }
+    const box = el('div', 'verdict ' + kind), h = el('h3', '', I.name);
+    h.appendChild(el('small', '', 'since ' + fLock(f.since)));
+    box.appendChild(h);
+    const dl = el('dl', 'big');
+    const add = (k, v, c) => { const w = el('div'); w.appendChild(el('dt', '', k)); w.appendChild(el('dd', c || '', v)); dl.appendChild(w); };
+    add('Trades', String(s.n)); add('Won', s.n ? fPct(s.wr) : '--'); add('Average per trade', s.n ? fR(s.avgR) : '--', s.n ? cls(s.avgR) : ''); add('All trades together', s.n ? fR(s.sumR, 1) : '--', s.n ? cls(s.sumR) : '');
+    box.appendChild(dl);
+    box.appendChild(el('p', 'say', say));
+    const o = f.open, w = f.pending;
+    box.appendChild(el('p', 'why', (o ? 'Open now: ' + (o.side > 0 ? 'long' : 'short') + ' from ' + nf(o.entry, I.dec) + ', stop ' + nf(o.stop, I.dec) + ', target ' + nf(o.target, I.dec) + ', at ' + fR(o.rNow) + ' so far. '
+      : w ? 'Waiting: an order to ' + (w.side > 0 ? 'buy' : 'sell') + ' at ' + nf(w.entry, I.dec) + ' rests until ' + fDT(w.until) + ', stop ' + nf(w.stop, I.dec) + ', target ' + nf(w.target, I.dec) + '. ' : 'No trade is open. ')
+      + 'In the backtest this rule made about ' + Math.max(1, Math.round(weekly)) + ' ' + I.name + (Math.round(weekly) > 1 ? ' trades' : ' trade') + ' a week and averaged ' + fR(d.all.avgR) + ' each.'));
+    if (!s.n) return box;
+    const tt = el('table'), th = el('tr');
+    ['Opened (your time)', 'Side', 'Result', 'Ended at', 'Held', 'Entry', 'Stop', 'Target', 'Exit'].forEach((t, k) => th.appendChild(el('th', k ? '' : 'l', t)));
+    tt.appendChild(el('thead')).appendChild(th);
+    const tb = tt.appendChild(el('tbody'));
+    for (const x of f.trades.slice().reverse()) {
+      const tr = el('tr');
+      tr.appendChild(el('td', 'l', fDT(x.tIn)));
+      tr.appendChild(el('td', x.side > 0 ? 'side-long' : 'side-short', x.side > 0 ? 'Long' : 'Short'));
+      tr.appendChild(el('td', cls(x.r), fR(x.r)));
+      tr.appendChild(el('td', '', x.why === 'tp' ? 'target' : x.why === 'sl' ? 'stop' : 'time limit'));
+      tr.appendChild(el('td', '', fHeld(x.tOut - x.tIn)));
+      [x.entry, x.stop, x.target, x.exit].forEach(v => tr.appendChild(el('td', '', nf(v, I.dec))));
+      tb.appendChild(tr);
+    }
+    const tw = el('div', 'scroll'); tw.appendChild(tt); box.appendChild(tw);
+    return box;
+  }
+  function forward(R, D, insts) {
+    const upTo = Math.max.apply(null, insts.map(i => R.fwd[i].to));
+    $('fwd-note').textContent = 'This rule and its settings were locked on ' + fLock(BT.RULES[R.key].lock()) + ', your time. The backtest above ends before that moment. The trades here come from signals after it, on prices that did not exist when the rule was written, and nothing has been adjusted since. Read up to '
+      + fDT(upTo) + '; press \u201cDownload fresh data\u201d to bring it up to date. It is a paper test: no order is placed anywhere.';
+    const box = $('fwd-cards'); box.textContent = '';
+    insts.forEach(i => box.appendChild(forwardCard(i, R.fwd[i], R.detail[i])));
+    /* the year replayed month by month */
+    const wf = R.wf, sec = $('replay');
+    sec.hidden = !wf || !wf.months.length;
+    if (sec.hidden) return;
+    const m0 = new Date(wf.months[0].t);
+    $('wf-note').textContent = 'From ' + MON[m0.getUTCMonth()] + ' ' + m0.getUTCFullYear() + ', at the start of each month the rule that had done best until then was picked, using only trades that had already closed, and it was traded for that month. No month\u2019s own result was known when its rule was picked, so this is how the method would have gone had it been run forward all year. Each cell is that month\u2019s total after costs.';
+    const wb = $('wf').querySelector('tbody'); wb.textContent = '';
+    const cell = (s, extra) => { const td = el('td', s.n ? cls(s.sumR) : '', s.n ? fR(s.sumR, 1) : '--'); td.appendChild(el('small', '', nTrades(s.n) + (extra && s.n ? ', ' + fPct(s.wr) + ' won' : ''))); return td; };
+    wf.months.forEach(m => {
+      const tr = el('tr'), d = new Date(m.t);
+      tr.appendChild(el('td', 'l', MON[d.getUTCMonth()] + ' ' + d.getUTCFullYear())); tr.appendChild(el('td', 'l', m.label));
+      insts.forEach(i => tr.appendChild(cell(m.by[i])));
+      wb.appendChild(tr);
+    });
+    const tr = el('tr', 'sum');
+    tr.appendChild(el('td', 'l', 'All ' + wf.months.length + ' months')); tr.appendChild(el('td', 'l', ''));
+    insts.forEach(i => tr.appendChild(cell(wf.total[i], true)));
+    wb.appendChild(tr);
+  }
+
+  /* what each fix did, one line per step (the fixed rule only) */
+  function fixes(R, insts) {
+    const sec = $('fixes');
+    sec.hidden = !R.steps;
+    if (sec.hidden) return;
+    const tb = $('fix').querySelector('tbody'); tb.textContent = '';
+    R.steps.forEach((row, k) => {
+      const tr = el('tr', k === R.steps.length - 1 ? 'final' : '');
+      tr.appendChild(el('td', 'l', (k ? '+ ' : '') + row.name));
+      insts.forEach(i => {
+        const st = row.by[i].all, td = el('td', st.n ? cls(st.avgR) : '', st.n ? fR(st.avgR) : '--');
+        td.appendChild(el('small', '', nTrades(st.n) + (st.n ? ', ' + fPct(st.wr) + ' won, ' + fR(st.sumR, 1) : '')));
+        tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
+    const last = R.steps[R.steps.length - 1];
+    $('fix-note').textContent = 'Each line adds one change to the lines above it; the last line is the fixed rule. Figures are for the whole backtest year after costs: the average per trade, then the number of trades, the share won and the total. Of the orders left at a broken level, '
+      + insts.map(i => { const b = last.by[i]; return BT.INSTS[i].name + ' filled ' + (b.orders - b.unfilled) + ' of ' + b.orders; }).join(' and ') + '; the rest were cancelled after an hour.';
+  }
+
+  function render() {
+    const R = ST.R[ST.rule], D = ST.D, insts = Object.keys(D), v2 = ST.rule === 'v2';
+    $('rule-name').textContent = v2 ? 'The fixed rule: the same breakout, with five changes' : 'The original rule: ' + R.label.charAt(0).toLowerCase() + R.label.slice(1);
+    const flag = $('rule-flag');
+    flag.hidden = !v2 && R.worstFirst > 0;
+    flag.textContent = v2 ? 'These five changes were found by studying this same year of trades, so on this year the backtest is bound to look better than the original. It proves nothing yet. Only trades after the lock, in the forward test below, can show whether the changes work.'
+      : 'This rule lost on at least one market in the first 70% of the history, with these costs. It was the best of the ' + BT.CANDIDATES.length + ' rules under a broker spread, and it is shown so the numbers can be seen, not because it is worth trading.';
+    const ol = $('rule-steps'); ol.textContent = '';
+    steps(R.cand).forEach(s => ol.appendChild(el('li', '', s)));
+    $('span-text').textContent = 'Tested on ' + insts.map(i => BT.INSTS[i].name + ' ' + nf(D[i].n, 0) + ' candles').join(' and ') + ', from ' + fDay(Math.min.apply(null, insts.map(i => D[i].from)))
+      + ' to ' + fDay(Math.max.apply(null, insts.map(i => D[i].to)) - 1) + '. Costs: ' + BT.COSTS[R.preset].label.toLowerCase() + '.';
+    $('bt-title').textContent = 'Backtest: ' + fDay(Math.min.apply(null, insts.map(i => D[i].from))) + ' to ' + fDay(Math.max.apply(null, insts.map(i => D[i].to)) - 1);
+    const v = $('verdicts'); v.textContent = '';
+    insts.forEach(i => { R.detail[i].seen = v2; v.appendChild(v2 ? verdictFixed(i, R.detail[i], ST.R.v1.detail[i]) : verdict(i, R.detail[i])); });
+    forward(R, D, insts);
+    fixes(R, insts);
+    const c = $('cols'); c.textContent = '';
+    insts.forEach(i => c.appendChild(column(i, R.detail[i], R)));
+    $('choose').hidden = v2;
+    if (!v2) {
+  const tb = $('cmp').querySelector('tbody'); tb.textContent = '';
+      R.rows.forEach(r => {
+        const tr = el('tr', r.k === R.chosen ? 'chosen' : '');
+        tr.appendChild(el('td', 'l', r.label));
+        [r.is.btc, r.is.gold, r.oos.btc, r.oos.gold].forEach(s => {
+          const td = el('td', s && s.n ? cls(s.avgR) : '', s && s.n ? fR(s.avgR) : '--');
+          if (s) td.appendChild(el('small', '', nTrades(s.n)));
+          tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      });
+      $('choose-note').textContent = BT.CANDIDATES.length + ' rules were written down before any result was seen. Each was scored on the first 70% of the history with a broker spread, and the rule whose weaker market did best there became the strategy; it needed at least 100 trades in each market. It was locked on '
+        + fLock(BT.FREEZE) + ' and is the one used on this whole page. The last 30% played no part in the choice, so the two right-hand columns are the honest test. A rule that is green on the left and red on the right was fitted to noise.'
+        + (R.preset === 'broker' ? '' : ' The table shows every rule under the costs selected now: ' + BT.COSTS[R.preset].label.toLowerCase() + '.');
+    }
+    $('load').hidden = true; $('main').hidden = false;
+    insts.forEach(i => drawEquity(R.detail[i].cv, Object.assign({}, R.detail[i], { from: D[i].from, to: D[i].to, cut: D[i].cutT })));
+  }
+
+  /* ---------- 2024 to 2026: both rules on the years before, downloaded when asked for ---------- */
+  function renderLong() {
+    const G = ST.long, wrap = $('long-wrap');
+    wrap.hidden = !G;
+    if (!G) return;
+    const tb = $('long-table').querySelector('tbody'); tb.textContent = '';
+    const cell = st => { const td = el('td', st.n ? cls(st.avgR) : '', st.n ? fR(st.avgR) : '--'); td.appendChild(el('small', '', nTrades(st.n) + (st.n ? ', ' + fPct(st.wr) + ' won, ' + fR(st.sumR, 1) : ''))); return td; };
+    const line = (name, pick, c) => {
+      const tr = el('tr', c || ''); tr.appendChild(el('td', 'l', name));
+      for (const inst of ['btc', 'gold']) for (const key of ['v1', 'v2']) tr.appendChild(cell(pick(G.by[key][inst])));
+      tb.appendChild(tr);
+    };
+    const lastDay = fDay(ST.D.btc.to - 1);
+    G.years.forEach(y => line(y === 2026 ? '2026, to ' + lastDay.replace(' 2026', '') : String(y), b => b.years[y]));
+    line('2024 and 2025 together: years neither rule was built on', b => b.before, 'sum');
+    line('All three years', b => b.all, 'sum');
+    $('long-status').textContent = '';
+    $('btn-long').hidden = true;
+    $('long-note').textContent = 'Neither rule was chosen or fixed with anything from before 11 Dec 2025, so 2024 and 2025 are years both rules meet for the first time; 2026 is the year they were built on. BTC is the same Binance contract throughout, from '
+      + fDay(G.from.btc) + '. Gold\u2019s own contract was only listed on 11 Dec 2025. '
+      + (ST.L.goldOld ? 'Before that, gold is read from PAXG, a gold-backed token on Binance spot, from ' + fDay(G.from.gold) + ': its price follows gold closely but it trades far less, so the gold figures for 2024 and 2025 are rough.'
+        : 'Older gold candles (PAXG, a gold-backed token) could not be loaded, so gold starts there.')
+      + ' A trade is counted in the year of its signal, so 2026 here differs a little from the backtest above, which starts on 11 Dec 2025. Costs: ' + BT.COSTS[ST.preset].label.toLowerCase() + '.';
+  }
+  async function loadLong() {
+    const btn = $('btn-long'), note = $('long-status'), D = ST.D;
+    if (!D || btn.disabled) return;
+    btn.disabled = true;
+    const done = [0, 0], show = () => { note.textContent = 'Downloading 2024 and 2025: BTC ' + Math.round(done[0] * 100) + '%, gold ' + Math.round(done[1] * 100) + '%'; };
+    show();
+    try {
+      const got = await Promise.all([
+        BT.load5m(BT.INSTS.btc.symbol, BT.LONG_START, f => { done[0] = f; show(); }, { endT: D.btc.X.t[0] }),
+        BT.load5m('PAXGUSDT', BT.LONG_START, f => { done[1] = f; show(); }, { src: BT.SRC.spot, endT: D.gold.X.t[0] }).catch(() => null)
+      ]);
+      if (got[0].n < 3000) throw new Error('too little BTC history');
+      ST.L = { btc: BT.prepare(BT.concat(got[0], D.btc.X), 'btc'), goldOld: got[1] && got[1].n > 3000 ? BT.prepare(got[1], 'gold') : null };
+      note.textContent = 'Running both rules over three years';
+      await new Promise(r => setTimeout(r, 40));
+      ST.long = BT.longRun(ST.L, D, ST.preset);
+      renderLong();
+    } catch (e) {
+      note.textContent = ST.blocked ? '' : 'The older candles did not download. Check the connection and press the button again.';
+    }
+    btn.disabled = false;
+  }
+
+  function progress(f, text) { $('bar').style.width = Math.round(f * 100) + '%'; $('load-text').textContent = text; }
+  function fail(kind) {
+    $('load').hidden = true; $('main').hidden = true; $('cover').hidden = false;
+    if (kind !== 'preview') {
+      $('cover-title').textContent = 'Can\u2019t reach Binance';
+      $('cover-text').textContent = 'The price history did not download. Check the internet connection and press "Download fresh data". If Binance is blocked on this network, a different network or a VPN is needed.';
+    }
+  }
+  async function compute() {
+    progress(1, 'Running ' + BT.CANDIDATES.length + ' rules over the history');
+    await new Promise(r => setTimeout(r, 40));
+    const v1 = BT.runAll(ST.D, ST.preset, BT.FROZEN), v2 = BT.runFixed(ST.D, ST.preset);
+    v1.key = 'v1'; v2.key = 'v2';
+    for (const R of [v1, v2]) {
+      R.fwd = {};
+      Object.keys(ST.D).forEach(i => { R.fwd[i] = BT.forward(ST.D, i, ST.preset, BT.RULES[R.key]); });
+    }
+    ST.R = { v1: v1, v2: v2 };
+    if (ST.L) ST.long = BT.longRun(ST.L, ST.D, ST.preset);
+    render();
+    renderLong();
+  }
+  async function load() {
+    $('cover').hidden = true; $('main').hidden = true; $('load').hidden = false;
+    const insts = Object.keys(BT.INSTS), D = {}, done = insts.map(() => 0);
+    const show = () => progress(done.reduce((x, y) => x + y, 0) / insts.length, 'Downloading a year of candles from Binance: ' + insts.map((k, i) => BT.INSTS[k].name + ' ' + Math.round(done[i] * 100) + '%').join(', '));
+    show();
+    try {
+      /* both markets at once: about 75 requests each */
+      await Promise.all(insts.map(async (key, k) => {
+        const I = BT.INSTS[key];
+        const X = await BT.load5m(I.symbol, START, f => { done[k] = f; show(); });
+        /* the backtest stops where the rule was locked; the forward test reads the whole series */
+        const back = BT.before(X, BT.FREEZE);
+        if (back.n < 3000) throw new Error('too little history for ' + I.name);
+        done[k] = 1; show();
+        D[key] = BT.prepare(back, key);
+        D[key].live = BT.prepare(X, key);
+      }));
+    } catch (e) { if (!ST.blocked) fail('network'); return; }
+    /* keep the page's fixed order whatever finished first */
+    const ordered = {};
+    insts.forEach(k => { ordered[k] = D[k]; });
+    ST.D = ordered;
+    await compute();
+  }
+
+  document.addEventListener('securitypolicyviolation', e => { if (/binance/.test(e.blockedURI || '')) { ST.blocked = true; fail('preview'); } });
+  $('seg-cost').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b || !ST.D) return;
+    ST.preset = b.dataset.v; pressed('seg-cost', ST.preset);
+    remember();
+    $('main').hidden = true; $('load').hidden = false;
+    compute();
+  });
+  $('seg-rule').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b || !ST.R) return;
+    ST.rule = b.dataset.v; pressed('seg-rule', ST.rule);
+    remember();
+    render();
+  });
+  $('btn-reload').addEventListener('click', load);
+  $('btn-long').addEventListener('click', loadLong);
+  const redraw = () => { if (ST.R && !$('main').hidden) Object.keys(ST.D).forEach(i => { const d = ST.R[ST.rule].detail[i]; drawEquity(d.cv, Object.assign({}, d, { from: ST.D[i].from, to: ST.D[i].to, cut: ST.D[i].cutT })); }); };
+  let rz = 0;
+  root.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(redraw, 150); });
+  /* canvas text is drawn again once the web fonts have arrived */
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(redraw);
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', redraw);
+  pressed('seg-cost', ST.preset);
+  pressed('seg-rule', ST.rule);
+  load();
+})(window);
+</script>
+</body>
+</html>
