@@ -328,7 +328,21 @@ h1, h2, p { margin: 0; }
       return null;
     }
   };
-  R.signal = function (F, i, rule) { return R.KINDS[rule.kind](F, i, rule.p); };
+  /* extra conditions a rule may carry in rule.f: every one must hold */
+  R.FILTERS = {
+    delta: (F, i, d) => F.delta[i] * d >= 0.08 * F.rows[i].v,
+    close: (F, i, d) => { const x = F.rows[i], w = x.h - x.l; return w > 0 && (d > 0 ? x.c - x.l : x.h - x.c) >= 0.75 * w; },
+    slope: (F, i, d) => { const e = get(F, 'ema', 200); return i >= 10 && (e[i] - e[i - 10]) * d > 0; },
+    align: (F, i, d) => (get(F, 'ema', 50)[i] - get(F, 'ema', 200)[i]) * d > 0,
+    quiet: (F, i) => { let s = 0; if (i < 114) return false; for (let k = i - 100; k < i; k++) s += F.atr[k]; return F.atr[i] < s / 100; },
+    active: (F, i) => { const h = new Date(F.rows[i].t + F.span).getUTCHours(); return h >= 7 && h < 21; },
+    near: (F, i, d) => (F.c[i] - get(F, 'ema', 50)[i]) * d < 3 * F.atr[i]
+  };
+  R.signal = function (F, i, rule) {
+    const s = R.KINDS[rule.kind](F, i, rule.p);
+    if (s && rule.f) for (const k of rule.f) if (!R.FILTERS[k](F, i, s.side)) return null;
+    return s;
+  };
   /* the trade a signal turns into when it is entered at the given price; null when the stop would be too wide */
   R.plan = function (F, i, s, entry, rr) {
     const a = F.atr[i];
@@ -337,8 +351,9 @@ h1, h2, p { margin: 0; }
     if (!(risk > 0) || risk > R.WIDEST * a) return null;
     return { side: s.side, entry: entry, sl: entry - s.side * risk, tp: entry + s.side * rr * risk, risk: risk };
   };
+  const SAY = { close: 'a strong close', align: 'the 50 average on the same side of the 200' };
   R.label = function (r) {
-    const p = r.p, t = p.trend ? ', with the ' + p.trend + '-candle trend' : '';
+    const p = r.p, t = (r.f ? ', only with ' + r.f.map(k => SAY[k] || k).join(' and ') : '') + (p.trend ? ', with the ' + p.trend + '-candle trend' : '');
     return r.kind === 'sweep' ? 'Sweep of the ' + p.look + '-candle range and close back inside' + t
       : r.kind === 'breakout' ? 'Breakout of the ' + p.look + '-candle range with delta' + (p.vol ? ' and high volume' : '') + t
       : r.kind === 'pullback' ? 'Pullback to the ' + p.fast + '-candle average in a ' + p.slow + '-candle trend'
@@ -352,17 +367,20 @@ h1, h2, p { margin: 0; }
 /* Gehrai signals: runs the locked rules on live candles from the exchange. No screen in here.
    The rules were taken from 73 tried per slot (bt/search.js), on candles up to 30 Apr 2026, and
    locked on 28 Dec 2026. Only those that also made money after costs on the part kept aside
-   (1 May to 28 Dec 2026) give signals; the others are listed as failed and stay silent. */
+   (1 May to 28 Dec 2026) give signals; the others are listed and stay silent. The gold filters and small targets were added the same day
+   (bt/win_run.js), chosen on the older candles again; the kept-aside part was then seen a second time. */
 (function (root) {
   'use strict';
   const R = root.GehraiRules, G = root.GehraiSignals = {}, API = 'https://fapi.binance.com/fapi/v1/klines';
-  G.LOCK = Date.UTC(2026, 11, 28, 11, 0);
+  G.LOCK = Date.UTC(2026, 11, 28, 14, 0);
   G.INST = { btc: { name: 'BTC', sym: 'BTCUSDT', dec: 1 }, gold: { name: 'Gold', sym: 'XAUUSDT', dec: 2 } };
   /* [trades, % won, average R after costs, profit factor] */
   G.RULES = [
-    { id: 'btc-2', inst: 'btc', rr: 2, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 1.5 }, on: true, test: [42, 40, 0.166, 1.26], all: [204, 39, 0.114, 1.18], run: 9, dd: 13, month: 6 },
-    { id: 'gold-2', inst: 'gold', rr: 2, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, on: true, test: [29, 41, 0.236, 1.4], all: [143, 45, 0.334, 1.6], run: 7, dd: 7, month: 4 },
-    { id: 'gold-3', inst: 'gold', rr: 3, tf: '1h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, on: true, test: [102, 28, 0.125, 1.17], all: [439, 31, 0.23, 1.33], run: 11, dd: 29, month: 12, weak: 'The weakest of the three: with exchange fees instead of a $0.30 spread it lost slightly in the held-out months.' },
+    { id: 'btc-2', inst: 'btc', rr: 2, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 1.5 }, on: true, test: [42, 40, 0.166, 1.26], all: [204, 39, 0.114, 1.18], run: 9, dd: 13, month: 6, weak: 'No filter tried on 28 Dec 2026 made this one better.' },
+    { id: 'gold-2f', inst: 'gold', rr: 2, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, f: ['close', 'align'], on: true, test: [18, 61, 0.828, 3.12], all: [84, 60, 0.777, 2.9], run: 4, dd: 4, month: 2, weak: 'Only 18 trades in the kept-aside months, so expect the real figure to be lower.' },
+    { id: 'gold-75', inst: 'gold', rr: 0.75, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, f: ['close'], on: true, test: [37, 68, 0.18, 1.54], all: [161, 69, 0.2, 1.63], run: 3, dd: 5, month: 4, weak: 'The target is smaller than the stop: it needs more than 57% wins to break even.' },
+    { id: 'gold-5', inst: 'gold', rr: 0.5, tf: '4h', kind: 'breakout', p: { look: 55, trend: 0, vol: 0 }, f: ['close'], on: true, test: [28, 79, 0.17, 1.8], all: [132, 81, 0.21, 2.08], run: 3, dd: 4, month: 4, weak: 'The target is half the stop: one loss takes back two wins, and it needs more than 67% wins to break even.' },
+    { id: 'gold-3', inst: 'gold', rr: 3, tf: '1h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, on: false, test: [102, 28, 0.125, 1.17] },
     { id: 'btc-1', inst: 'btc', rr: 1, tf: '1h', kind: 'sweep', p: { look: 20, trend: 200 }, on: false, test: [51, 43, -0.262, 0.6] },
     { id: 'btc-3', inst: 'btc', rr: 3, tf: '4h', kind: 'pullback', p: { fast: 50, slow: 200 }, on: false, test: [29, 24, -0.097, 0.88] },
     { id: 'gold-1', inst: 'gold', rr: 1, tf: '1h', kind: 'stretch', p: { k: 2, trend: 200 }, on: false, test: [50, 52, 0.028, 1.06] }
@@ -683,8 +701,8 @@ h1, h2, p { margin: 0; }
     const f = el('div', 'sig-l');
     G.RULES.filter(r => !r.on).forEach(r => { const d = el('div'); d.appendChild(el('b', '', G.INST[r.inst].name + ' 1:' + r.rr)); d.appendChild(el('span', '', r.test[1] + '% won')); d.appendChild(el('span', '', 'profit factor ' + r.test[3])); d.appendChild(el('b', r.test[2] < 0 ? 'down' : '', rTxt(r.test[2]))); f.appendChild(d); });
     box.appendChild(f);
-    box.appendChild(el('p', 'sig-m', 'The best rule found for these three did not hold up on the months kept aside (it needed a profit factor of 1.1), so they give no signals.'));
-    box.appendChild(el('p', 'sig-m', 'These are fixed rules, tested on past prices, not predictions. Most signals of a 1:2 or 1:3 rule lose; the winners are meant to pay for them, and nothing guarantees they will. No order is placed anywhere. Prices are Binance futures; a broker\u2019s gold price can differ by a few dollars.'));
+    box.appendChild(el('p', 'sig-m', 'These give no signals. Gold 1:3 made a little in the test but won only 28% and lost slightly with exchange fees, so it was switched off; the other three did not hold up on the months kept aside.'));
+    box.appendChild(el('p', 'sig-m', 'These are fixed rules, tested on past prices, not predictions. A high win rate comes with a small target: at 1:0.5 one loss takes back two wins. The three gold rules trade the same kind of move and often signal together: taking all of them is one bet made three times. Nothing guarantees a profit. No order is placed anywhere. Prices are Binance futures; a broker\u2019s gold price can differ by a few dollars.'));
     box.appendChild(el('p', 'sig-m', APP ? 'With notifications on, the phone also checks about every 15 minutes while the app is closed. Battery saving can delay that.' : 'In a browser, notifications arrive only while Gehrai is open, also in a background tab. The Android app checks while it is closed too.'));
     const more = document.querySelector('.top .more'); if (more) { const a = el('a', 'sig-b', 'Older strategy test'); a.href = more.getAttribute('href'); box.appendChild(a); }
     shown.forEach(id => { const d = id && document.getElementById(id); if (d) d.open = true; });
