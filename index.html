@@ -117,6 +117,17 @@ h1, h2, p { margin: 0; }
 .sig details { margin-top: 8px; font-size: 14px; } .sig summary { cursor: pointer; }
 .sig-l div { display: grid; grid-template-columns: 105px 105px minmax(0, 1fr) 62px; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; font-variant-numeric: tabular-nums; }
 .sig-l b { font-weight: 600; } .sig-l b:last-child { text-align: right; }
+.sig-ok { color: var(--buy); margin-top: 8px; }
+.sig-go, .demo-go button { width: 100%; border: 0; border-radius: 5px; padding: 11px; font-weight: 600; cursor: pointer; margin-top: 10px; }
+.sig-go.buy, .demo-go .buy { background: var(--buy); color: #06241c; } .sig-go.sell, .demo-go .sell { background: var(--sell); color: #2b0d05; }
+.demo { border: 1px solid var(--line2); padding: 2px 14px 14px; margin-top: 18px; max-width: 620px !important; }
+.demo h3 { font-size: 18px; margin-top: 12px; }
+.demo-r { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 10px; } .demo-r .sig-m { margin: 0 0 8px; } .demo-r .sig-b { margin: 0; }
+.demo-l { flex: 1; min-width: 120px; color: var(--muted); font-size: 13px; } .demo-l input { display: block; width: 100%; margin-top: 3px; padding: 7px 9px; background: var(--bg); color: var(--text); border: 1px solid var(--line2); border-radius: 4px; font: 400 16px/1.3 var(--ui); -webkit-user-select: text; user-select: text; }
+.demo-seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 4px; overflow: hidden; } .demo-seg button { background: none; border: 0; padding: 7px 12px; color: var(--muted); cursor: pointer; } .demo-seg button[aria-pressed="true"] { background: var(--line2); color: var(--text); }
+#demo-px { flex: 1; } #demo-px b, .demo-t b { font: 600 20px/1.7 var(--num); font-variant-numeric: tabular-nums; }
+.demo-go { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.demo-t { border-top: 1px solid var(--line); margin-top: 12px; } .demo-t .demo-r { align-items: center; } .demo-t b:first-child { flex: 1; }
 .sigtoast { position: fixed; z-index: 9; left: 50%; transform: translateX(-50%); bottom: calc(16px + var(--sb)); width: min(420px, calc(100vw - 24px)); background: var(--panel); border: 1px solid var(--amber); border-radius: 6px; padding: 12px 14px; text-align: left; cursor: pointer; display: grid; gap: 3px; }
 .sigtoast b { font: 600 20px/1.2 var(--num); }
 @media (max-width: 900px) { .top .more { display: none; } .sigbtn { padding: 3px 8px; font-size: 13px; } }
@@ -390,7 +401,7 @@ h1, h2, p { margin: 0; }
   }
   /* every live rule on fresh candles: { trades (newest first), price, at } */
   G.scan = async function () {
-    const cache = {}, out = { trades: [], price: {}, at: Date.now() };
+    const cache = {}, out = { trades: [], price: {}, atr: {}, at: Date.now() };
     for (const rule of G.RULES) {
       if (!rule.on) continue;
       const key = rule.inst + rule.tf;
@@ -401,6 +412,7 @@ h1, h2, p { margin: 0; }
         const span = R.TF[rule.tf], rows = G.rowsFrom(raw);
         cache[key] = { raw: rows, F: R.features(rows.filter(x => R.keep(rule.inst, x.t, span)), span) };
       }
+      if (rule.tf === '4h') out.atr[rule.inst] = cache[key].F.atr[cache[key].F.n - 1];
       out.trades.push.apply(out.trades, G.replay(cache[key].F, rule, cache[key].raw));
     }
     out.trades.sort((a, b) => b.t - a.t);
@@ -414,6 +426,81 @@ h1, h2, p { margin: 0; }
     return { title: (x.side > 0 ? 'BUY ' : 'SELL ') + G.INST[k].name + ' (1:' + x.rule.rr + ')', body: 'Entry ' + p(x.entry) + ', stop loss ' + p(x.sl) + ', take profit ' + p(x.tp) };
   };
 })(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+/* Gehrai demo account: pretend money, real prices. One balance for BTC and gold, kept on this
+   device. A trade ends at its stop or target by itself; minutes that passed while the app was
+   closed are read back from the exchange, and if one minute reached both, the stop counts. */
+(function (root) {
+  'use strict';
+  const S = root.GehraiSignals, D = root.GehraiDemo = {}, KEY = 'gehrai.demo.v1', MIN = 60000, API = 'https://fapi.binance.com/fapi/v1/';
+  D.LOW = 10; D.HIGH = 10000;
+  const r2 = v => Math.round(v * 100) / 100;
+  let a = { bal: 1000, risk: 1, open: [], done: [], n: 0 };
+  try { const o = JSON.parse(localStorage.getItem(KEY) || 'null'); if (o && typeof o.bal === 'number' && Array.isArray(o.open) && Array.isArray(o.done)) a = Object.assign(a, o); } catch (e) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(a)); } catch (e) {} };
+  D.acc = () => a; D.price = {};
+  D.setRisk = v => { a.risk = v; save(); };
+  async function get(path) {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 10000);
+    try { const r = await fetch(API + path, { referrerPolicy: 'no-referrer', cache: 'no-store', signal: ctl.signal }); if (!r.ok) throw new Error('the exchange answered ' + r.status); return await r.json(); } finally { clearTimeout(to); }
+  }
+  /* money in or out; answers a message when it is refused, '' when done */
+  D.move = function (amount, dir) {
+    if (!(amount > 0)) return 'Enter an amount above zero.';
+    const b = r2(a.bal + dir * amount);
+    if (dir > 0 && b > D.HIGH) return 'The balance can go up to $10,000. You can deposit ' + (a.bal < D.HIGH ? '$' + r2(D.HIGH - a.bal).toFixed(2) + ' more.' : 'nothing now.');
+    if (dir < 0 && b < D.LOW) return 'At least $10 must stay. You can withdraw ' + (a.bal > D.LOW ? '$' + r2(a.bal - D.LOW).toFixed(2) + '.' : 'nothing now.');
+    a.bal = b; save(); return '';
+  };
+  D.refresh = async function (inst) { const o = await get('ticker/price?symbol=' + S.INST[inst].sym), p = +o.price; if (!(p > 0)) throw new Error('no price'); D.price[inst] = p; return p; };
+  /* at the market price of this moment; the size is what makes a stop-out cost the chosen risk */
+  D.open = async function (inst, side, sl, tp, from) {
+    const p = await D.refresh(inst);
+    if (!(side * (p - sl) > 0)) throw new Error(side > 0 ? 'the stop loss must be below the price now' : 'the stop loss must be above the price now');
+    if (!(side * (tp - p) > 0)) throw new Error(side > 0 ? 'the take profit must be above the price now' : 'the take profit must be below the price now');
+    const risk = r2(a.bal * a.risk / 100);
+    if (!(risk >= 0.01)) throw new Error('the balance is too small. Deposit first');
+    const now = Date.now(), x = { id: now + '-' + (++a.n), inst: inst, side: side, entry: p, sl: sl, tp: tp, qty: risk / Math.abs(p - sl), risk: risk, t: now, seen: Math.floor(now / MIN) * MIN + MIN, from: from || '' };
+    a.open.push(x); save(); return x;
+  };
+  function end(x, px, how, t) {
+    const i = a.open.indexOf(x); if (i < 0) return;
+    a.open.splice(i, 1);
+    const pnl = r2(x.qty * x.side * (px - x.entry));
+    a.bal = r2(Math.max(0, a.bal + pnl));
+    a.done.unshift(Object.assign({}, x, { exit: px, how: how, end: t, pnl: pnl })); a.done = a.done.slice(0, 200); save();
+  }
+  D.pnl = x => (D.price[x.inst] > 0 ? x.qty * x.side * (D.price[x.inst] - x.entry) : 0);
+  D.close = async function (id) { const x = a.open.find(q => q.id === id); if (!x) return; const p = await D.refresh(x.inst); end(x, p, 'hand', Date.now()); };
+  const reach = (x, lo, hi) => ((x.side > 0 ? lo <= x.sl : hi >= x.sl) ? 'sl' : (x.side > 0 ? hi >= x.tp : lo <= x.tp) ? 'tp' : '');
+  /* finished minutes since the last look, for one trade */
+  async function back(x) {
+    for (let k = 0; k < 60; k++) {
+      const cut = Math.floor(Date.now() / MIN) * MIN;
+      if (x.seen >= cut) return;
+      const rows = await get('klines?symbol=' + S.INST[x.inst].sym + '&interval=1m&startTime=' + x.seen + '&limit=1000');
+      if (!Array.isArray(rows) || !rows.length) return;
+      for (const c of rows) {
+        if (+c[0] >= cut) break;
+        const how = reach(x, +c[3], +c[2]);
+        if (how) { end(x, how === 'sl' ? x.sl : x.tp, how, +c[0] + MIN); return; }
+        x.seen = +c[0] + MIN;
+      }
+      save();
+      if (rows.length < 1000) return;
+    }
+  }
+  let busy = false;
+  D.tick = async function (insts) {
+    if (busy) return; busy = true;
+    try {
+      const want = new Set((insts || []).concat(a.open.map(x => x.inst)));
+      for (const x of a.open.slice()) if (Date.now() - x.seen >= MIN) await back(x);
+      for (const k of want) { const p = await D.refresh(k); for (const x of a.open.filter(q => q.inst === k)) { const how = reach(x, p, p); if (how) end(x, how === 'sl' ? x.sl : x.tp, how, Date.now()); } }
+    } finally { busy = false; }
+  };
+})(window);
 </script>
 <script>
 /* The AI Trading Signal section, and the notifications. */
@@ -472,7 +559,80 @@ h1, h2, p { margin: 0; }
     draw();
   }
   function facts(par, list) { const d = el('dl', 'sig-f'); list.forEach(x => { const r = el('div'); r.appendChild(el('dt', '', x[0])); r.appendChild(el('dd', x[2] || '', x[1])); d.appendChild(r); }); par.appendChild(d); }
-  function draw() {
+  /* ---------- demo account ---------- */
+  const D = window.GehraiDemo, usd = v => (v < 0 ? '\u2212$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), usdS = v => (v > 0 ? '+' : '') + usd(v);
+  const form = { inst: 'btc', sl: '', tp: '', amt: '' };
+  let msg = '', bad = false, sending = false;
+  const say = (t, b) => { msg = t; bad = !!b; draw(true); };
+  const button = (cls, txt, fn) => { const b = el('button', cls, txt); b.type = 'button'; b.addEventListener('click', fn); return b; };
+  async function trade(inst, side, sl, tp, from) {
+    if (sending) return; sending = true;
+    try { const x = await D.open(inst, side, sl, tp, from); form.sl = form.tp = ''; say('Demo ' + (side > 0 ? 'BUY ' : 'SELL ') + G.INST[inst].name + ' opened at ' + G.price(x.entry, inst) + '. Risk ' + usd(x.risk) + ', reward ' + usd(x.qty * Math.abs(tp - x.entry)) + '.'); }
+    catch (e) { say('Not opened: ' + (e.name === 'AbortError' ? 'the exchange did not answer' : e.message) + '.', true); }
+    sending = false;
+  }
+  function manual(side) {
+    const k = form.inst, num = v => parseFloat(String(v).replace(/,/g, '')), px = D.price[k] || (data && data.price[k]), at = data && data.atr[k];
+    let sl = num(form.sl), tp = num(form.tp);
+    if (!(sl > 0)) { if (!px || !at) { say('The price is still loading. Try again in a moment.', true); return; } sl = px - side * 1.5 * at; }
+    if (!(tp > 0)) { if (!px) { say('The price is still loading. Try again in a moment.', true); return; } tp = px + 2 * (px - sl); }
+    trade(k, side, sl, tp, 'manual');
+  }
+  /* the parts that move with the price, redrawn on their own every few seconds */
+  function live() {
+    const a = D.acc(), top = $('demo-top'), list = $('demo-open');
+    if (!top) return;
+    const fl = a.open.reduce((s, x) => s + D.pnl(x), 0);
+    top.textContent = ''; facts(top, [['Balance', usd(a.bal)], ['Open profit or loss', a.open.length ? usdS(fl) : 'No open trade', a.open.length ? (fl >= 0 ? 'up' : 'down') : ''], ['Balance with open trades', usd(a.bal + fl)]]);
+    document.querySelectorAll('#demo-px b').forEach(b => { const p = D.price[b.dataset.k] || (data && data.price[b.dataset.k]); b.textContent = p ? G.price(p, b.dataset.k) : '\u2013'; });
+    if (list.dataset.key !== a.open.map(x => x.id).join()) {
+      list.textContent = ''; list.dataset.key = a.open.map(x => x.id).join();
+      a.open.forEach(x => {
+        const p = v => G.price(v, x.inst), c = el('div', 'demo-t'), h = el('div', 'demo-r');
+        h.appendChild(el('b', x.side > 0 ? 'up' : 'down', (x.side > 0 ? 'Buy ' : 'Sell ') + G.INST[x.inst].name)); const v = el('b'); v.id = 'pl-' + x.id; h.appendChild(v);
+        h.appendChild(button('sig-b', 'Close', async () => { try { await D.close(x.id); say('Closed. Balance ' + usd(D.acc().bal) + '.'); } catch (e) { say('Not closed: ' + e.message + '.', true); } }));
+        c.appendChild(h); c.appendChild(el('p', 'sig-m', when(x.t) + ', entry ' + p(x.entry) + ', stop loss ' + p(x.sl) + ', take profit ' + p(x.tp))); list.appendChild(c);
+      });
+    }
+    a.open.forEach(x => { const v = document.getElementById('pl-' + x.id), q = D.pnl(x); if (v) { v.textContent = usdS(q); v.className = q >= 0 ? 'up' : 'down'; } });
+  }
+  function demo() {
+    const a = D.acc(), s = el('section', 'demo'); s.id = 'demo';
+    s.appendChild(el('h3', '', 'Demo account'));
+    if (msg) { const m = el('p', bad ? 'sig-w' : 'sig-ok', msg); m.id = 'demo-msg'; m.setAttribute('role', 'status'); s.appendChild(m); }
+    const top = el('div'); top.id = 'demo-top'; s.appendChild(top);
+    const field = (key, label, ph) => { const l = el('label', 'demo-l'), i = el('input'); l.appendChild(el('span', '', label)); i.type = 'text'; i.inputMode = 'decimal'; i.autocomplete = 'off'; i.placeholder = ph; i.value = form[key]; i.id = 'demo-' + key; i.addEventListener('input', () => { form[key] = i.value; }); l.appendChild(i); return l; };
+    const m = el('div', 'demo-r'); m.appendChild(field('amt', 'Amount, $', '100'));
+    const mv = dir => { const v = parseFloat(form.amt.replace(/[,$\s]/g, '')), e = D.move(v, dir); if (e) say(e, true); else { form.amt = ''; say((dir > 0 ? 'Deposited ' : 'Withdrawn ') + usd(v) + '. Balance ' + usd(D.acc().bal) + '.'); } };
+    const dep = button('sig-b', 'Deposit', () => mv(1)), wd = button('sig-b', 'Withdraw', () => mv(-1)); dep.id = 'demo-dep'; wd.id = 'demo-wd'; m.appendChild(dep); m.appendChild(wd); s.appendChild(m);
+    s.appendChild(el('p', 'sig-m', 'Pretend money. Deposits stop at $10,000 and at least $10 stays in.'));
+    const pick = (items, cur, fn, label) => { const g = el('div', 'demo-seg'); g.setAttribute('role', 'group'); g.setAttribute('aria-label', label); items.forEach(it => { const b = button('', it[1], () => { fn(it[0]); draw(true); }); b.setAttribute('aria-pressed', String(it[0] === cur)); g.appendChild(b); }); return g; };
+    const o = el('div', 'demo-r'); o.appendChild(pick([['btc', 'BTC'], ['gold', 'Gold']], form.inst, v => { form.inst = v; form.sl = form.tp = ''; }, 'Market'));
+    const px = el('span'); px.id = 'demo-px'; const pb = el('b'); pb.dataset.k = form.inst; px.appendChild(pb); o.appendChild(px);
+    o.appendChild(el('span', 'sig-m', 'Risk per trade')); o.appendChild(pick([[1, '1%'], [2, '2%'], [5, '5%']], a.risk, D.setRisk, 'Risk per trade')); s.appendChild(o);
+    const f = el('div', 'demo-r'); f.appendChild(field('sl', 'Stop loss', 'Automatic')); f.appendChild(field('tp', 'Take profit', 'Automatic, 1:2')); s.appendChild(f);
+    const go = el('div', 'demo-go'), b1 = button('buy', 'Buy ' + G.INST[form.inst].name, () => manual(1)), b2 = button('sell', 'Sell ' + G.INST[form.inst].name, () => manual(-1)); b1.id = 'demo-buy'; b2.id = 'demo-sell'; go.appendChild(b1); go.appendChild(b2); s.appendChild(go);
+    const op = el('div'); op.id = 'demo-open'; op.dataset.key = '-'; s.appendChild(op);
+    if (a.done.length) {
+      const won = a.done.filter(x => x.pnl > 0).length, sum = a.done.reduce((q, x) => q + x.pnl, 0), d = el('details'); d.id = 'demo-hist'; d.appendChild(el('summary', '', 'Demo history: ' + a.done.length + (a.done.length === 1 ? ' trade, ' : ' trades, ') + won + ' won, ' + usdS(sum)));
+      const l = el('div', 'sig-l'); a.done.slice(0, 50).forEach(x => { const p = v => G.price(v, x.inst), r = el('div'); r.appendChild(el('span', '', when(x.end))); r.appendChild(el('b', x.side > 0 ? 'up' : 'down', (x.side > 0 ? 'Buy ' : 'Sell ') + G.INST[x.inst].name)); r.appendChild(el('span', '', p(x.entry) + ' \u2192 ' + p(x.exit) + (x.how === 'sl' ? ' stop' : x.how === 'tp' ? ' target' : ' by hand'))); r.appendChild(el('b', x.pnl >= 0 ? 'up' : 'down', usdS(x.pnl))); l.appendChild(r); });
+      d.appendChild(l); s.appendChild(d);
+    }
+    s.appendChild(el('p', 'sig-m', 'Trades use the live Binance futures price, without fees, and end at the stop or target by themselves, also while the app is closed.'));
+    return s;
+  }
+  let ticking = 0;
+  setInterval(async () => {
+    const n = Date.now(), a = D.acc(); if (document.hidden || (!open && !a.open.length) || n - ticking < (open ? 3000 : 15000)) return;
+    ticking = n; const before = a.done.length;
+    try { await D.tick(open ? [form.inst] : []); } catch (e) { return; }
+    if (a.done.length > before) { const x = a.done[0]; msg = 'Demo ' + G.INST[x.inst].name + ' trade ended at the ' + (x.how === 'tp' ? 'target' : 'stop') + ': ' + usdS(x.pnl) + '.'; bad = x.pnl < 0; if (open) draw(); } else if (open) live();
+  }, 1000);
+
+  function draw(force) {
+    /* never rebuilt under someone's typing */
+    if (!force && document.activeElement && document.activeElement.tagName === 'INPUT' && box.contains(document.activeElement)) { live(); return; }
+    const shown = Array.from(box.querySelectorAll('details[open]')).map(d => d.id);
     const y = box.scrollTop, now = Date.now(); box.textContent = '';
     const hd = el('header'); hd.appendChild(el('h2', '', 'AI Trading Signal'));
     const bn = el('button', 'sig-b' + (st.on ? '' : ' strong'), st.on ? 'Notifications on' : 'Turn on notifications'); bn.type = 'button'; bn.id = 'sig-on'; bn.setAttribute('aria-pressed', String(st.on)); bn.addEventListener('click', enable); hd.appendChild(bn);
@@ -490,18 +650,21 @@ h1, h2, p { margin: 0; }
         if (x) {
           const nowR = (px - x.entry) * x.side / Math.abs(x.entry - x.sl), late = now - x.t > R.TF[rule.tf] / 2;
           c.appendChild(el('b', 'sig-h ' + (x.side > 0 ? 'up' : 'down'), (x.side > 0 ? 'BUY ' : 'SELL ') + I.name));
-          facts(c, [['Entry', p(x.entry)], ['Stop loss', p(x.sl), 'down'], ['Take profit', p(x.tp), 'up'], ['Price now', p(px) + '  ' + rTxt(nowR), nowR >= 0 ? 'up' : 'down']]);
+          facts(c, [['Signal time', when(x.t)], ['Entry', p(x.entry)], ['Stop loss', p(x.sl), 'down'], ['Take profit', p(x.tp), 'up'], ['Price now', p(px) + '  ' + rTxt(nowR), nowR >= 0 ? 'up' : 'down']]);
           c.appendChild(el('p', 'sig-m', (late ? 'Entered ' + ago(now - x.t) + ' and still open. The entry has passed: the price has moved since.' : 'New: entered ' + ago(now - x.t) + '.')));
+          const tb = button('sig-go ' + (x.side > 0 ? 'buy' : 'sell'), (x.side > 0 ? 'Buy' : 'Sell') + ' on demo account', () => trade(rule.inst, x.side, x.sl, x.tp, rule.id)); tb.dataset.take = rule.id; c.appendChild(tb);
         } else {
-          const nx = (Math.floor(now / R.TF[rule.tf]) + 1) * R.TF[rule.tf];
+          const lastS = data.trades.find(q => q.rule === rule), nx = (Math.floor(now / R.TF[rule.tf]) + 1) * R.TF[rule.tf];
           c.appendChild(el('b', 'sig-h', 'Waiting'));
           c.appendChild(el('p', 'sig-m', R.label(rule) + '. Next check when the candle closes at ' + new Date(nx).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '.'));
+          if (lastS) c.appendChild(el('p', 'sig-m', 'Last signal: ' + (lastS.side > 0 ? 'buy' : 'sell') + ', ' + when(lastS.t) + '.'));
         }
-        const tt = rule.test, d = el('details'); d.appendChild(el('summary', '', 'Tested: ' + tt[1] + '% won, ' + rTxt(tt[2]) + ' per trade'));
+        const tt = rule.test, d = el('details'); d.id = 'why-' + rule.id; d.appendChild(el('summary', '', 'Tested: ' + tt[1] + '% won, ' + rTxt(tt[2]) + ' per trade'));
         d.appendChild(el('p', 'sig-m', 'Rule: ' + R.label(rule) + '. On the months kept aside (May to December 2026): ' + tt[0] + ' trades, profit factor ' + tt[3] + '. Since January 2024: ' + rule.all[0] + ' trades, ' + rule.all[1] + '% won, ' + rTxt(rule.all[2]) + ' per trade after costs. Longest run of losses ' + rule.run + ', deepest fall ' + rule.dd + 'R. About ' + rule.month + ' signals a month.' + (rule.weak ? ' ' + rule.weak : '')));
         c.appendChild(d); g.appendChild(c);
       });
       box.appendChild(g);
+      box.appendChild(demo());
       const live = data.trades.filter(x => x.t >= G.LOCK), done = live.filter(x => x.how), sum = done.reduce((a, x) => a + x.r, 0);
       box.appendChild(el('h3', '', 'Since the rules were locked, 28 Dec 2026'));
       box.appendChild(el('p', 'sig-m', done.length ? done.length + (done.length === 1 ? ' signal' : ' signals') + ' finished, ' + done.filter(x => x.r > 0).length + ' at the target, ' + rTxt(sum) + ' in all before costs.' : 'No signal has finished yet. This is the real test: it fills in by itself.'));
@@ -524,6 +687,8 @@ h1, h2, p { margin: 0; }
     box.appendChild(el('p', 'sig-m', 'These are fixed rules, tested on past prices, not predictions. Most signals of a 1:2 or 1:3 rule lose; the winners are meant to pay for them, and nothing guarantees they will. No order is placed anywhere. Prices are Binance futures; a broker\u2019s gold price can differ by a few dollars.'));
     box.appendChild(el('p', 'sig-m', APP ? 'With notifications on, the phone also checks about every 15 minutes while the app is closed. Battery saving can delay that.' : 'In a browser, notifications arrive only while Gehrai is open, also in a background tab. The Android app checks while it is closed too.'));
     const more = document.querySelector('.top .more'); if (more) { const a = el('a', 'sig-b', 'Older strategy test'); a.href = more.getAttribute('href'); box.appendChild(a); }
+    shown.forEach(id => { const d = id && document.getElementById(id); if (d) d.open = true; });
+    live();
     box.scrollTop = y;
   }
   function toggle(on) { open = on; box.hidden = !on; $('btn-sig').setAttribute('aria-pressed', String(on)); if (on) { unread = 0; badge(); $('sig-toast').hidden = true; draw(); if (!data || Date.now() - data.at > 60000) scan(); } }
