@@ -117,6 +117,7 @@ h1, h2, p { margin: 0; }
 .sig details { margin-top: 8px; font-size: 14px; } .sig summary { cursor: pointer; }
 .sig-l div { display: grid; grid-template-columns: 105px 105px minmax(0, 1fr) 62px; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; font-variant-numeric: tabular-nums; }
 .sig-l b { font-weight: 600; } .sig-l b:last-child { text-align: right; }
+.sig-modes { display: grid; grid-template-columns: repeat(4, auto); max-width: 520px !important; margin-top: 12px; } .sig-modes button { padding: 9px 6px; white-space: nowrap; }
 .sig-ok { color: var(--buy); margin-top: 8px; }
 .sig-go, .demo-go button { width: 100%; border: 0; border-radius: 5px; padding: 11px; font-weight: 600; cursor: pointer; margin-top: 10px; }
 .sig-go.buy, .demo-go .buy { background: var(--buy); color: #06241c; } .sig-go.sell, .demo-go .sell { background: var(--sell); color: #2b0d05; }
@@ -376,10 +377,10 @@ h1, h2, p { margin: 0; }
   G.INST = { btc: { name: 'BTC', sym: 'BTCUSDT', dec: 1 }, gold: { name: 'Gold', sym: 'XAUUSDT', dec: 2 } };
   /* [trades, % won, average R after costs, profit factor] */
   G.RULES = [
-    { id: 'btc-2', inst: 'btc', rr: 2, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 1.5 }, on: true, test: [42, 40, 0.166, 1.26], all: [204, 39, 0.114, 1.18], run: 9, dd: 13, month: 6, weak: 'No filter tried on 28 Dec 2026 made this one better.' },
-    { id: 'gold-2f', inst: 'gold', rr: 2, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, f: ['close', 'align'], on: true, test: [18, 61, 0.828, 3.12], all: [84, 60, 0.777, 2.9], run: 4, dd: 4, month: 2, weak: 'Only 18 trades in the kept-aside months, so expect the real figure to be lower.' },
-    { id: 'gold-75', inst: 'gold', rr: 0.75, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, f: ['close'], on: true, test: [37, 68, 0.18, 1.54], all: [161, 69, 0.2, 1.63], run: 3, dd: 5, month: 4, weak: 'The target is smaller than the stop: it needs more than 57% wins to break even.' },
-    { id: 'gold-5', inst: 'gold', rr: 0.5, tf: '4h', kind: 'breakout', p: { look: 55, trend: 0, vol: 0 }, f: ['close'], on: true, test: [28, 79, 0.17, 1.8], all: [132, 81, 0.21, 2.08], run: 3, dd: 4, month: 4, weak: 'The target is half the stop: one loss takes back two wins, and it needs more than 67% wins to break even.' },
+    { id: 'btc-2', mode: 'big', inst: 'btc', rr: 2, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 1.5 }, on: true, test: [42, 40, 0.166, 1.26], all: [204, 39, 0.114, 1.18], run: 9, dd: 13, month: 6, weak: 'No filter tried on 28 Dec 2026 made this one better.' },
+    { id: 'gold-2f', mode: 'big', inst: 'gold', rr: 2, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, f: ['close', 'align'], on: true, test: [18, 61, 0.828, 3.12], all: [84, 60, 0.777, 2.9], run: 4, dd: 4, month: 2, weak: 'Only 18 trades in the kept-aside months, so expect the real figure to be lower.' },
+    { id: 'gold-75', mode: 'mid', inst: 'gold', rr: 0.75, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, f: ['close'], on: true, test: [37, 68, 0.18, 1.54], all: [161, 69, 0.2, 1.63], run: 3, dd: 5, month: 4, weak: 'The target is smaller than the stop: it needs more than 57% wins to break even.' },
+    { id: 'gold-5', mode: 'win', inst: 'gold', rr: 0.5, tf: '4h', kind: 'breakout', p: { look: 55, trend: 0, vol: 0 }, f: ['close'], on: true, test: [28, 79, 0.17, 1.8], all: [132, 81, 0.21, 2.08], run: 3, dd: 4, month: 4, weak: 'The target is half the stop: one loss takes back two wins, and it needs more than 67% wins to break even.' },
     { id: 'gold-3', inst: 'gold', rr: 3, tf: '1h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, on: false, test: [102, 28, 0.125, 1.17] },
     { id: 'btc-1', inst: 'btc', rr: 1, tf: '1h', kind: 'sweep', p: { look: 20, trend: 200 }, on: false, test: [51, 43, -0.262, 0.6] },
     { id: 'btc-3', inst: 'btc', rr: 3, tf: '4h', kind: 'pullback', p: { fast: 50, slow: 200 }, on: false, test: [29, 24, -0.097, 0.88] },
@@ -436,6 +437,10 @@ h1, h2, p { margin: 0; }
     out.trades.sort((a, b) => b.t - a.t);
     return out;
   };
+  /* the kind of signal the person chose; the Android background check reads the same choice */
+  G.MODES = [['all', 'All'], ['win', 'High win rate'], ['mid', 'Middle'], ['big', 'Big win']];
+  G.mode = function () { try { const m = JSON.parse(localStorage.getItem('gehrai.signals.v1') || '{}').mode; if (G.MODES.some(x => x[0] === m)) return m; } catch (e) {} return 'all'; };
+  G.wants = (rule, m) => m === 'all' || rule.mode === m;
   /* worth a notification: still open, and entered no longer ago than half a candle */
   G.fresh = (x, now) => !x.how && x.t >= G.LOCK && now - x.t <= R.TF[x.rule.tf] / 2;
   G.price = (v, inst) => v.toLocaleString('en-US', { minimumFractionDigits: G.INST[inst].dec, maximumFractionDigits: G.INST[inst].dec });
@@ -528,6 +533,8 @@ h1, h2, p { margin: 0; }
   let st = { on: false, seen: [] }, data = null, err = '', open = false, busy = false, unread = 0, ac = null, sw = null;
   try { st = Object.assign(st, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
   if (!Array.isArray(st.seen)) st.seen = [];
+  let mode = G.mode();
+  const ABOUT = { all: 'Every signal, of all three kinds.', win: 'Small target: wins often, but one loss takes back two wins.', mid: 'Target a little smaller than the stop: between the two.', big: 'Target twice the stop: wins less often, each win pays for two losses.' };
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
   const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined) n.textContent = txt; return n; };
   const when = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -556,7 +563,7 @@ h1, h2, p { margin: 0; }
     try {
       data = await G.scan(); err = '';
       const now = Date.now();
-      data.trades.filter(x => G.fresh(x, now) && st.seen.indexOf(x.id) < 0).forEach(x => {
+      data.trades.filter(x => G.wants(x.rule, mode) && G.fresh(x, now) && st.seen.indexOf(x.id) < 0).forEach(x => {
         st.seen.push(x.id); st.seen = st.seen.slice(-200); save();
         if (!open) unread++;
         toast(x);
@@ -655,13 +662,17 @@ h1, h2, p { margin: 0; }
     const hd = el('header'); hd.appendChild(el('h2', '', 'AI Trading Signal'));
     const bn = el('button', 'sig-b' + (st.on ? '' : ' strong'), st.on ? 'Notifications on' : 'Turn on notifications'); bn.type = 'button'; bn.id = 'sig-on'; bn.setAttribute('aria-pressed', String(st.on)); bn.addEventListener('click', enable); hd.appendChild(bn);
     box.appendChild(hd);
+    const md = el('div', 'demo-seg sig-modes'); md.setAttribute('role', 'group'); md.setAttribute('aria-label', 'Kind of signal');
+    G.MODES.forEach(m => { const b = button('', m[1], () => { mode = st.mode = m[0]; save(); $('sig-toast').hidden = true; draw(true); scan(); }); b.dataset.mode = m[0]; b.setAttribute('aria-pressed', String(m[0] === mode)); md.appendChild(b); });
+    box.appendChild(md);
+    box.appendChild(el('p', 'sig-m', ABOUT[mode] + (st.on ? ' Notifications follow this choice.' : '')));
     if (st.msg) box.appendChild(el('p', 'sig-w', st.msg));
     if (err) box.appendChild(el('p', 'sig-w', err));
     if (!data) { box.appendChild(el('p', 'sig-m', err ? '' : 'Checking the candles\u2026')); }
     else {
       box.appendChild(el('h3', '', 'Now'));
       const g = el('div', 'sig-g');
-      G.RULES.filter(r => r.on).forEach(rule => {
+      G.RULES.filter(r => r.on && G.wants(r, mode)).forEach(rule => {
         const x = data.trades.find(q => q.rule === rule && !q.how), I = G.INST[rule.inst], p = v => G.price(v, rule.inst), px = data.price[rule.inst], c = el('article', 'sig-c' + (x ? x.side > 0 ? ' buy' : ' sell' : ''));
         c.dataset.rule = rule.id;
         c.appendChild(el('span', 'sig-m', I.name + ', 1:' + rule.rr + ', ' + rule.tf + ' candles'));
@@ -683,12 +694,12 @@ h1, h2, p { margin: 0; }
       });
       box.appendChild(g);
       box.appendChild(demo());
-      const live = data.trades.filter(x => x.t >= G.LOCK), done = live.filter(x => x.how), sum = done.reduce((a, x) => a + x.r, 0);
+      const live = data.trades.filter(x => G.wants(x.rule, mode) && x.t >= G.LOCK), done = live.filter(x => x.how), sum = done.reduce((a, x) => a + x.r, 0);
       box.appendChild(el('h3', '', 'Since the rules were locked, 28 Dec 2026'));
       box.appendChild(el('p', 'sig-m', done.length ? done.length + (done.length === 1 ? ' signal' : ' signals') + ' finished, ' + done.filter(x => x.r > 0).length + ' at the target, ' + rTxt(sum) + ' in all before costs.' : 'No signal has finished yet. This is the real test: it fills in by itself.'));
       box.appendChild(el('h3', '', 'Past signals'));
       const ul = el('div', 'sig-l');
-      data.trades.filter(x => x.how).slice(0, 30).forEach(x => {
+      data.trades.filter(x => x.how && G.wants(x.rule, mode)).slice(0, 30).forEach(x => {
         const p = v => G.price(v, x.rule.inst), r = el('div');
         r.appendChild(el('span', '', when(x.t))); r.appendChild(el('b', x.side > 0 ? 'up' : 'down', (x.side > 0 ? 'Buy ' : 'Sell ') + G.INST[x.rule.inst].name + ' 1:' + x.rule.rr));
         r.appendChild(el('span', '', p(x.entry) + ' \u2192 ' + (x.how === 'tp' ? 'target ' + p(x.tp) : 'stop ' + p(x.sl)))); r.appendChild(el('b', x.r > 0 ? 'up' : 'down', rTxt(x.r)));
