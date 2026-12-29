@@ -1,0 +1,243 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Gehrai signal check</title></head><body>
+<script>
+/* Gehrai rules: the trading rules behind the signals page. No screen and no network in here, so the
+   same file is run by the backtest and by the live app: what is signalled is what was measured.
+   A rule reads finished candles only. A signal at candle i is acted on at the open of candle i + 1. */
+(function (root) {
+  'use strict';
+  const R = root.GehraiRules = {};
+  const H = 3600000;
+  R.TF = { '15m': 900000, '1h': H, '4h': 4 * H };
+  /* a stop is never closer than 1.5 average ranges (costs would eat the trade) nor wider than 4 */
+  R.FLOOR = 1.5; R.WIDEST = 4;
+
+  /* gold's own market is shut from Friday 21:00 UTC to Sunday 23:00 UTC: those candles are left out */
+  R.goldOpen = function (t) {
+    const d = new Date(t), day = d.getUTCDay(), h = d.getUTCHours();
+    return !(day === 6 || (day === 5 && h >= 21) || (day === 0 && h < 23));
+  };
+  R.keep = function (inst, t, span) { return inst !== 'gold' || (R.goldOpen(t) && R.goldOpen(t + span - 1)); };
+
+  /* rows: [{ t, o, h, l, c, v, bv }], finished candles, oldest first */
+  R.features = function (rows, span) {
+    const n = rows.length, F = { n: n, span: span, rows: rows, cache: {}, atr: new Float64Array(n).fill(NaN), delta: new Float64Array(n), cvd: new Float64Array(n), vol: new Float64Array(n).fill(NaN), c: new Float64Array(n) };
+    let a = NaN, sum = 0, vs = 0;
+    for (let i = 0; i < n; i++) {
+      const x = rows[i], p = i ? rows[i - 1].c : x.o, tr = Math.max(x.h - x.l, Math.abs(x.h - p), Math.abs(x.l - p));
+      if (i < 14) { sum += tr; if (i === 13) a = sum / 14; } else a = (a * 13 + tr) / 14;
+      if (i >= 13) F.atr[i] = a;
+      F.c[i] = x.c; F.delta[i] = 2 * x.bv - x.v; F.cvd[i] = (i ? F.cvd[i - 1] : 0) + F.delta[i];
+      vs += x.v; if (i >= 20) vs -= rows[i - 20].v; if (i >= 19) F.vol[i] = vs / 20;
+    }
+    return F;
+  };
+  function get(F, kind, len) {
+    const key = kind + len;
+    if (F.cache[key]) return F.cache[key];
+    const n = F.n, out = new Float64Array(n).fill(NaN), rows = F.rows;
+    if (kind === 'ema') {
+      const k = 2 / (len + 1); let e = NaN, s = 0;
+      for (let i = 0; i < n; i++) { if (i < len) { s += F.c[i]; if (i === len - 1) e = s / len; } else e = F.c[i] * k + e * (1 - k); if (i >= len - 1) out[i] = e; }
+    } else if (kind === 'sma' || kind === 'sd') {
+      let s = 0, q = 0; const base = n ? F.c[0] : 0;
+      for (let i = 0; i < n; i++) { const v = F.c[i] - base; s += v; q += v * v; if (i >= len) { const w = F.c[i - len] - base; s -= w; q -= w * w; } if (i >= len - 1) out[i] = kind === 'sma' ? base + s / len : Math.sqrt(Math.max(0, q / len - (s / len) * (s / len))); }
+    } else {
+      /* highest or lowest of the len candles BEFORE this one */
+      const hi = kind === 'hh' || kind === 'cvdHi', val = kind === 'hh' ? i => rows[i].h : kind === 'll' ? i => rows[i].l : i => F.cvd[i], dq = [];
+      for (let i = 0; i < n; i++) {
+        if (i >= len) out[i] = val(dq[0]);
+        while (dq.length && (hi ? val(dq[dq.length - 1]) <= val(i) : val(dq[dq.length - 1]) >= val(i))) dq.pop();
+        dq.push(i); if (dq[0] <= i - len) dq.shift();
+      }
+    }
+    F.cache[key] = out; return out;
+  }
+  /* +1 above the average, -1 below it, 0 when the rule has no trend filter, null when not known yet */
+  function trend(F, i, len) { if (!len) return 0; const e = get(F, 'ema', len)[i]; return e > 0 ? (F.c[i] > e ? 1 : -1) : null; }
+
+  /* each answers null, or { side, stop } for finished candle i */
+  R.KINDS = {
+    /* pokes through the low (or high) of the last candles, where stops rest, and closes back inside with delta behind it */
+    sweep: function (F, i, p) {
+      const x = F.rows[i], ll = get(F, 'll', p.look)[i], hh = get(F, 'hh', p.look)[i], a = F.atr[i], tr = trend(F, i, p.trend), d = F.delta[i];
+      if (!(a > 0) || !(ll > 0) || tr === null) return null;
+      if (x.l < ll && x.c > ll && x.c > x.o && d > 0 && tr >= 0) return { side: 1, stop: x.l - 0.1 * a };
+      if (x.h > hh && x.c < hh && x.c < x.o && d < 0 && tr <= 0) return { side: -1, stop: x.h + 0.1 * a };
+      return null;
+    },
+    /* closes beyond the range of the last candles with delta (and, if asked, volume) behind it */
+    breakout: function (F, i, p) {
+      const x = F.rows[i], ll = get(F, 'll', p.look)[i], hh = get(F, 'hh', p.look)[i], a = F.atr[i], tr = trend(F, i, p.trend), d = F.delta[i];
+      if (!(a > 0) || !(ll > 0) || tr === null || (p.vol && !(x.v >= p.vol * F.vol[i]))) return null;
+      if (x.c > hh && d > 0 && tr >= 0) return { side: 1, stop: x.c - 1.5 * a };
+      if (x.c < ll && d < 0 && tr <= 0) return { side: -1, stop: x.c + 1.5 * a };
+      return null;
+    },
+    /* in a trend, dips to the fast average and closes back on the trend's side of it */
+    pullback: function (F, i, p) {
+      const x = F.rows[i], f = get(F, 'ema', p.fast)[i], s = get(F, 'ema', p.slow)[i], a = F.atr[i], d = F.delta[i];
+      if (!(a > 0) || !(s > 0)) return null;
+      if (f > s && x.c > s && x.l <= f && x.c > f && x.c > x.o && d > 0) return { side: 1, stop: x.l - 0.1 * a };
+      if (f < s && x.c < s && x.h >= f && x.c < f && x.c < x.o && d < 0) return { side: -1, stop: x.h + 0.1 * a };
+      return null;
+    },
+    /* a new low in price that cumulative delta does not confirm, and an up close */
+    diverge: function (F, i, p) {
+      const x = F.rows[i], ll = get(F, 'll', p.look)[i], hh = get(F, 'hh', p.look)[i], a = F.atr[i], tr = trend(F, i, p.trend);
+      if (!(a > 0) || !(ll > 0) || tr === null) return null;
+      if (x.l < ll && F.cvd[i] > get(F, 'cvdLo', p.look)[i] && x.c > x.o && tr >= 0) return { side: 1, stop: x.l - 0.1 * a };
+      if (x.h > hh && F.cvd[i] < get(F, 'cvdHi', p.look)[i] && x.c < x.o && tr <= 0) return { side: -1, stop: x.h + 0.1 * a };
+      return null;
+    },
+    /* stretched far from the 20-candle average, first candle to close back inside the band */
+    stretch: function (F, i, p) {
+      if (i < 1) return null;
+      const x = F.rows[i], m = get(F, 'sma', 20), s = get(F, 'sd', 20), a = F.atr[i], tr = trend(F, i, p.trend);
+      if (!(a > 0) || !(m[i - 1] > 0) || tr === null) return null;
+      if (F.c[i - 1] < m[i - 1] - p.k * s[i - 1] && x.c >= m[i] - p.k * s[i] && tr >= 0) return { side: 1, stop: Math.min(x.l, F.rows[i - 1].l) - 0.1 * a };
+      if (F.c[i - 1] > m[i - 1] + p.k * s[i - 1] && x.c <= m[i] + p.k * s[i] && tr <= 0) return { side: -1, stop: Math.max(x.h, F.rows[i - 1].h) + 0.1 * a };
+      return null;
+    },
+    /* the first hour of a session sets a range; the first close outside it in the next four hours is the trade. 15m only. */
+    opening: function (F, i, p) {
+      const rows = F.rows, x = rows[i], day = Math.floor(x.t / (24 * H)) * 24 * H, a0 = day + p.hour * H, a1 = a0 + H, a = F.atr[i], tr = trend(F, i, p.trend);
+      if (!(a > 0) || tr === null || x.t < a1 || x.t >= a1 + 4 * H) return null;
+      let hi = -Infinity, lo = Infinity, n = 0, k = i;
+      while (k >= 0 && rows[k].t >= a1) k--;
+      for (; k >= 0 && rows[k].t >= a0; k--) { hi = Math.max(hi, rows[k].h); lo = Math.min(lo, rows[k].l); n++; }
+      if (n < 4) return null;
+      for (let j = i - 1; j >= 0 && rows[j].t >= a1; j--) if (rows[j].c > hi || rows[j].c < lo) return null;
+      if (x.c > hi && tr >= 0) return { side: 1, stop: lo };
+      if (x.c < lo && tr <= 0) return { side: -1, stop: hi };
+      return null;
+    }
+  };
+  /* extra conditions a rule may carry in rule.f: every one must hold */
+  R.FILTERS = {
+    delta: (F, i, d) => F.delta[i] * d >= 0.08 * F.rows[i].v,
+    close: (F, i, d) => { const x = F.rows[i], w = x.h - x.l; return w > 0 && (d > 0 ? x.c - x.l : x.h - x.c) >= 0.75 * w; },
+    slope: (F, i, d) => { const e = get(F, 'ema', 200); return i >= 10 && (e[i] - e[i - 10]) * d > 0; },
+    align: (F, i, d) => (get(F, 'ema', 50)[i] - get(F, 'ema', 200)[i]) * d > 0,
+    quiet: (F, i) => { let s = 0; if (i < 114) return false; for (let k = i - 100; k < i; k++) s += F.atr[k]; return F.atr[i] < s / 100; },
+    active: (F, i) => { const h = new Date(F.rows[i].t + F.span).getUTCHours(); return h >= 7 && h < 21; },
+    near: (F, i, d) => (F.c[i] - get(F, 'ema', 50)[i]) * d < 3 * F.atr[i]
+  };
+  R.signal = function (F, i, rule) {
+    const s = R.KINDS[rule.kind](F, i, rule.p);
+    if (s && rule.f) for (const k of rule.f) if (!R.FILTERS[k](F, i, s.side)) return null;
+    return s;
+  };
+  /* the trade a signal turns into when it is entered at the given price; null when the stop would be too wide */
+  R.plan = function (F, i, s, entry, rr) {
+    const a = F.atr[i];
+    let risk = (entry - s.stop) * s.side;
+    if (risk < R.FLOOR * a) risk = R.FLOOR * a;
+    if (!(risk > 0) || risk > R.WIDEST * a) return null;
+    return { side: s.side, entry: entry, sl: entry - s.side * risk, tp: entry + s.side * rr * risk, risk: risk };
+  };
+  const SAY = { close: 'a strong close', align: 'the 50 average on the same side of the 200' };
+  R.label = function (r) {
+    const p = r.p, t = (r.f ? ', only with ' + r.f.map(k => SAY[k] || k).join(' and ') : '') + (p.trend ? ', with the ' + p.trend + '-candle trend' : '');
+    return r.kind === 'sweep' ? 'Sweep of the ' + p.look + '-candle range and close back inside' + t
+      : r.kind === 'breakout' ? 'Breakout of the ' + p.look + '-candle range with delta' + (p.vol ? ' and high volume' : '') + t
+      : r.kind === 'pullback' ? 'Pullback to the ' + p.fast + '-candle average in a ' + p.slow + '-candle trend'
+      : r.kind === 'diverge' ? 'Delta divergence at the edge of the ' + p.look + '-candle range' + t
+      : r.kind === 'stretch' ? 'Return after a stretch of ' + p.k + ' deviations' + t
+      : 'Break of the first hour from ' + p.hour + ':00 UTC' + t;
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+/* Gehrai signals: runs the locked rules on live candles from the exchange. No screen in here.
+   The rules were taken from 73 tried per slot (bt/search.js), on candles up to 30 Apr 2026, and
+   locked on 28 Dec 2026. Only those that also made money after costs on the part kept aside
+   (1 May to 28 Dec 2026) give signals; the others are listed and stay silent. The gold filters and small targets were added the same day
+   (bt/win_run.js), chosen on the older candles again; the kept-aside part was then seen a second time. */
+(function (root) {
+  'use strict';
+  const R = root.GehraiRules, G = root.GehraiSignals = {}, API = 'https://fapi.binance.com/fapi/v1/klines';
+  G.LOCK = Date.UTC(2026, 11, 28, 14, 0);
+  G.INST = { btc: { name: 'BTC', sym: 'BTCUSDT', dec: 1 }, gold: { name: 'Gold', sym: 'XAUUSDT', dec: 2 } };
+  /* [trades, % won, average R after costs, profit factor] */
+  G.RULES = [
+    { id: 'btc-2', mode: 'big', inst: 'btc', rr: 2, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 1.5 }, on: true, test: [42, 40, 0.166, 1.26], all: [204, 39, 0.114, 1.18], run: 9, dd: 13, month: 6, weak: 'No filter tried on 28 Dec 2026 made this one better.' },
+    { id: 'gold-2f', mode: 'big', inst: 'gold', rr: 2, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, f: ['close', 'align'], on: true, test: [18, 61, 0.828, 3.12], all: [84, 60, 0.777, 2.9], run: 4, dd: 4, month: 2, weak: 'Only 18 trades in the kept-aside months, so expect the real figure to be lower.' },
+    { id: 'gold-75', mode: 'mid', inst: 'gold', rr: 0.75, tf: '4h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, f: ['close'], on: true, test: [37, 68, 0.18, 1.54], all: [161, 69, 0.2, 1.63], run: 3, dd: 5, month: 4, weak: 'The target is smaller than the stop: it needs more than 57% wins to break even.' },
+    { id: 'gold-5', mode: 'win', inst: 'gold', rr: 0.5, tf: '4h', kind: 'breakout', p: { look: 55, trend: 0, vol: 0 }, f: ['close'], on: true, test: [28, 79, 0.17, 1.8], all: [132, 81, 0.21, 2.08], run: 3, dd: 4, month: 4, weak: 'The target is half the stop: one loss takes back two wins, and it needs more than 67% wins to break even.' },
+    { id: 'gold-3', inst: 'gold', rr: 3, tf: '1h', kind: 'breakout', p: { look: 20, trend: 200, vol: 0 }, on: false, test: [102, 28, 0.125, 1.17] },
+    { id: 'btc-1', inst: 'btc', rr: 1, tf: '1h', kind: 'sweep', p: { look: 20, trend: 200 }, on: false, test: [51, 43, -0.262, 0.6] },
+    { id: 'btc-3', inst: 'btc', rr: 3, tf: '4h', kind: 'pullback', p: { fast: 50, slow: 200 }, on: false, test: [29, 24, -0.097, 0.88] },
+    { id: 'gold-1', inst: 'gold', rr: 1, tf: '1h', kind: 'stretch', p: { k: 2, trend: 200 }, on: false, test: [50, 52, 0.028, 1.06] }
+  ];
+  /* The rule replayed over the candles, one trade at a time. The last row may still be forming: it
+     can open a trade (at its open) and end one, but never give a signal. Stop first if both are reached. */
+  /* raw: every candle, gold's weekend ones too. The exchange trades then, and the backtest let trades end then. */
+  G.replay = function (F, rule, raw) {
+    const rows = F.rows, all = raw || rows, out = [];
+    for (let i = 210; i < rows.length - 1;) {
+      const s = R.signal(F, i, rule), q = s && rows[i + 1].t === rows[i].t + F.span ? R.plan(F, i, s, rows[i + 1].o, rule.rr) : null;
+      if (!q) { i++; continue; }
+      const x = { id: rule.id + '-' + rows[i + 1].t, rule: rule, t: rows[i + 1].t, side: q.side, entry: q.entry, sl: q.sl, tp: q.tp, how: '', end: 0, r: 0 };
+      let j = all.length; while (j > 0 && all[j - 1].t >= x.t) j--;
+      for (const j0 = j; j < all.length; j++) {
+        const c = all[j], gap = j > j0 && (x.side > 0 ? c.o <= x.sl : c.o >= x.sl);
+        if (gap || (x.side > 0 ? c.l <= x.sl : c.h >= x.sl)) { x.how = 'sl'; x.r = ((gap ? c.o : x.sl) - x.entry) * x.side / q.risk; }
+        else if (x.side > 0 ? c.h >= x.tp : c.l <= x.tp) { x.how = 'tp'; x.r = rule.rr; }
+        if (x.how) { x.end = Math.min(c.t + F.span, Date.now()); break; }
+      }
+      out.push(x);
+      if (!x.how) break;
+      let k = i + 1; while (k < rows.length && rows[k].t < all[j].t) k++;
+      i = k;
+    }
+    return out;
+  };
+  G.rowsFrom = raw => raw.map(r => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5], bv: +r[9] }));
+  async function get(inst, tf) {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const r = await fetch(API + '?symbol=' + G.INST[inst].sym + '&interval=' + tf + '&limit=1000', { referrerPolicy: 'no-referrer', cache: 'no-store', signal: ctl.signal });
+      if (!r.ok) throw new Error('the exchange answered ' + r.status);
+      return await r.json();
+    } finally { clearTimeout(to); }
+  }
+  /* every live rule on fresh candles: { trades (newest first), price, at } */
+  G.scan = async function () {
+    const cache = {}, out = { trades: [], price: {}, atr: {}, at: Date.now() };
+    for (const rule of G.RULES) {
+      if (!rule.on) continue;
+      const key = rule.inst + rule.tf;
+      if (!cache[key]) {
+        const raw = await get(rule.inst, rule.tf);
+        if (!Array.isArray(raw) || raw.length < 300) throw new Error('too few candles');
+        out.price[rule.inst] = +raw[raw.length - 1][4];
+        const span = R.TF[rule.tf], rows = G.rowsFrom(raw);
+        cache[key] = { raw: rows, F: R.features(rows.filter(x => R.keep(rule.inst, x.t, span)), span) };
+      }
+      if (rule.tf === '4h') out.atr[rule.inst] = cache[key].F.atr[cache[key].F.n - 1];
+      out.trades.push.apply(out.trades, G.replay(cache[key].F, rule, cache[key].raw));
+    }
+    out.trades.sort((a, b) => b.t - a.t);
+    return out;
+  };
+  /* the kind of signal the person chose; the Android background check reads the same choice */
+  G.MODES = [['all', 'All'], ['win', 'High win rate'], ['mid', 'Middle'], ['big', 'Big win']];
+  G.mode = function () { try { const m = JSON.parse(localStorage.getItem('gehrai.signals.v1') || '{}').mode; if (G.MODES.some(x => x[0] === m)) return m; } catch (e) {} return 'all'; };
+  G.wants = (rule, m) => m === 'all' || rule.mode === m;
+  /* worth a notification: still open, and entered no longer ago than half a candle */
+  G.fresh = (x, now) => !x.how && x.t >= G.LOCK && now - x.t <= R.TF[x.rule.tf] / 2;
+  G.price = (v, inst) => v.toLocaleString('en-US', { minimumFractionDigits: G.INST[inst].dec, maximumFractionDigits: G.INST[inst].dec });
+  G.words = function (x) {
+    const k = x.rule.inst, p = v => G.price(v, k);
+    return { title: (x.side > 0 ? 'BUY ' : 'SELL ') + G.INST[k].name + ' (1:' + x.rule.rr + ')', body: 'Entry ' + p(x.entry) + ', stop loss ' + p(x.sl) + ', take profit ' + p(x.tp) };
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+/* opened out of sight by the Android app: one check, a notification for anything new, and done */
+(async function () {
+  const G = window.GehraiSignals, A = window.GehraiApp;
+  try { const d = await G.scan(), now = Date.now(); d.trades.filter(x => G.fresh(x, now) && G.wants(x.rule, G.mode())).forEach(x => { const w = G.words(x); A.notify(x.id, w.title, w.body); }); } catch (e) {}
+  try { A.done(); } catch (e) {}
+})();
+</script></body></html>
