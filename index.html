@@ -134,6 +134,19 @@ h1, h2, p { margin: 0; }
 .sigtoast b { font: 600 20px/1.2 var(--num); }
 @media (max-width: 900px) { .top .more { display: none; } .sigbtn { padding: 3px 8px; font-size: 13px; } }
 @media (max-width: 480px) { .sig { padding: 12px 10px 26px; } .sig-l div { grid-template-columns: 88px 88px minmax(0, 1fr) 54px; gap: 6px; font-size: 13px; } }
+/* the chart on the signal page */
+.sig-hb { display: flex; flex-wrap: wrap; gap: 8px; }
+.sc { margin-top: 14px; min-width: 0; } .sc-t { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 8px; } .sc-c { display: flex; gap: 6px; } .sc-c .sig-b { margin: 0; padding: 6px 11px; }
+.sc-cv { display: block; width: 100%; height: 320px; border: 1px solid var(--line2); touch-action: pan-y; cursor: crosshair; }
+.sig-c { cursor: pointer; } .sig-c.on { box-shadow: inset 0 0 0 1px var(--amber); }
+.sig-l div[role=button] { cursor: pointer; } .sig-l div[role=button]:hover { background: var(--panel); }
+@media (min-width: 1000px) {
+  .sig:not([hidden]):has(> .sc) { display: grid; grid-template-columns: minmax(380px, 560px) minmax(0, 1fr); column-gap: 22px; align-content: start; grid-auto-rows: max-content; }
+  .sig > * { grid-column: 1; min-width: 0; } .sig > header { grid-column: 1 / 3; max-width: none; }
+  .sig > .sc { grid-column: 2; grid-row: 2 / span 60; max-width: none; position: sticky; top: 0; align-self: start; margin-top: 12px; }
+  .sc-cv { height: calc(100vh - 230px); min-height: 340px; }
+}
+@media (max-width: 480px) { .sc-c { width: 100%; } .sc-c .sig-b:last-child { margin-left: auto; } .sc-cv { height: 300px; } }
 /* all markets */
 .tabs .mkbtn { color: var(--amber); }
 .tabs button[hidden] { display: none; }
@@ -251,7 +264,7 @@ h1, h2, p { margin: 0; }
   });
   /* New versions arrive by themselves. The Android app fetches one and calls GehraiNew; on the web, a page
      that stays open asks now and then. Nothing is reloaded under the person's hands: they press when ready. */
-  var VER = 22, asked = Date.now();
+  var VER = 23, asked = Date.now();
   window.GehraiNew = function () { $('new-toast').hidden = false; };
   $('new-toast').addEventListener('click', function () { location.reload(); });
   function askNew() {
@@ -572,7 +585,7 @@ h1, h2, p { margin: 0; }
   }
   /* every live rule on fresh candles: { trades (newest first), price, at } */
   G.scan = async function () {
-    const cache = {}, out = { trades: [], price: {}, atr: {}, at: Date.now() };
+    const cache = {}, out = { trades: [], price: {}, atr: {}, rows: {}, range: {}, at: Date.now() };
     for (const rule of G.RULES) {
       if (!rule.on) continue;
       const key = rule.inst + rule.tf;
@@ -583,6 +596,9 @@ h1, h2, p { margin: 0; }
         const span = R.TF[rule.tf], rows = G.rowsFrom(raw);
         cache[key] = { raw: rows, F: R.features(rows.filter(x => R.keep(rule.inst, x.t, span)), span) };
       }
+      out.rows[key] = cache[key].raw;
+      /* what the candle forming now has to close beyond: the range of the finished ones before it */
+      if (rule.kind === 'breakout') { const f = cache[key].F.rows, z = f.slice(Math.max(0, f.length - 1 - rule.p.look), f.length - 1); out.range[rule.id] = { hi: Math.max.apply(null, z.map(q => q.h)), lo: Math.min.apply(null, z.map(q => q.l)) }; }
       if (rule.tf === '4h') out.atr[rule.inst] = cache[key].F.atr[cache[key].F.n - 1];
       out.trades.push.apply(out.trades, G.replay(cache[key].F, rule, cache[key].raw));
     }
@@ -689,6 +705,119 @@ h1, h2, p { margin: 0; }
     } finally { busy = false; }
   };
 })(window);
+</script>
+<script>
+/* The chart on the AI signal page: the very candles the rules were read on, with a signal's entry,
+   stop and target drawn on them. While a rule is waiting it shows the range a candle has to close
+   beyond. Drag moves it, the wheel or two fingers zoom, a double press goes back to the newest. */
+(function () {
+  'use strict';
+  const G = window.GehraiSignals, C = window.GehraiSigChart = {};
+  const cv = C.cv = document.createElement('canvas'); cv.className = 'sc-cv'; cv.setAttribute('role', 'img');
+  const css = getComputedStyle(document.documentElement), col = {}; ['bg', 'text', 'muted', 'line', 'line2', 'buy', 'sell', 'amber', 'panel'].forEach(k => { col[k] = css.getPropertyValue('--' + k).trim() || '#888'; });
+  const NUM = css.getPropertyValue('--num') || 'sans-serif', AX = 72, BOT = 24;
+  /* what is shown: rule, its candles, its trades, the one trade in focus, the waiting range, the price */
+  let S = null, slot = 9, end = 0, follow = true, hover = null, asked = false, geo = null;
+  const p = v => G.price(v, S.inst), hasTrade = () => !!(S && S.trade);
+  const idx = t => { const r = S.rows; let a = 0, b = r.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (r[m].t <= t) a = m; else b = m - 1; } return a; };
+  const home = () => { follow = true; end = S.rows.length + 7; };
+  C.show = function (n) {
+    const same = S && S.key === n.key, was = S && S.rows[0] ? S.rows[0].t : 0, old = S && S.trade ? S.trade.id : '';
+    if (!n.rows || !n.rows.length) return;
+    S = n;
+    if (!same) { slot = 9; home(); } else if (follow) home(); else if (was) { const d = Math.round((n.rows[0].t - was) / n.span); end -= d; }
+    /* a finished trade picked from the list is brought into view, with room around it */
+    if (n.trade && n.trade.how && n.trade.id !== old) { const a = idx(n.trade.t), b = idx(n.trade.end || n.trade.t), w = plotW(); slot = Math.max(3, Math.min(14, w / (b - a + 46))); end = (a + b) / 2 + w / slot / 2; follow = false; clamp(); }
+    else if (old !== (n.trade ? n.trade.id : '') && same && !(n.trade && n.trade.how)) home();
+    ask();
+  };
+  C.price = function (inst, v) { if (S && S.inst === inst && v > 0 && v !== S.px) { S.px = v; ask(); } };
+  C.state = () => ({ S: S, slot: slot, end: end, follow: follow, geo: geo });
+  C.home = () => { if (S) { slot = 9; home(); ask(); } };
+  C.zoom = f => { if (S) { zoomAt(f, plotW()); ask(); } };
+  const plotW = () => Math.max(50, cv.clientWidth - AX);
+  function clamp() { const n = S.rows.length, w = plotW() / slot; end = Math.min(n + w * 0.6, Math.max(Math.min(20, n), end)); follow = Math.abs(end - n - 7) < 0.6; }
+  function zoomAt(f, x) { const w = plotW(), i = end - (w - x) / slot; slot = Math.max(1.5, Math.min(40, slot * f)); end = follow && x > w - 2 ? S.rows.length + 7 : i + (w - x) / slot; const k = follow; clamp(); if (k && x > w - 2) follow = true; }
+  function ask() { if (!asked) { asked = true; requestAnimationFrame(() => { asked = false; draw(); }); } }
+  C.redraw = ask;
+  const nice = v => { const e = Math.pow(10, Math.floor(Math.log10(v))), m = v / e; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * e; };
+
+  function draw() {
+    const W = cv.clientWidth, H = cv.clientHeight; if (!S || !W || !H) return;
+    const k = Math.min(3, window.devicePixelRatio || 1); if (cv.width !== Math.round(W * k) || cv.height !== Math.round(H * k)) { cv.width = Math.round(W * k); cv.height = Math.round(H * k); }
+    const c = cv.getContext('2d'), w = W - AX, h = H - BOT, r = S.rows, n = r.length, x = S.trade; c.setTransform(k, 0, 0, k, 0, 0); c.clearRect(0, 0, W, H);
+    /* the last candle follows the live price between two readings of the candles */
+    const last = Object.assign({}, r[n - 1]); if (S.px > 0) { last.c = S.px; last.h = Math.max(last.h, S.px); last.l = Math.min(last.l, S.px); }
+    const at = i => (i === n - 1 ? last : r[i]), X = i => w - (end - i - 0.5) * slot, i0 = Math.max(0, Math.floor(end - w / slot) - 1), i1 = Math.min(n - 1, Math.ceil(end));
+    let lo = Infinity, hi = -Infinity; for (let i = i0; i <= i1; i++) { const q = at(i); if (q.l < lo) lo = q.l; if (q.h > hi) hi = q.h; }
+    const a = x ? idx(x.t) : 0, b = x ? (x.how ? idx(x.end) : n - 1) : 0, seen = x && b >= i0 && a <= i1;
+    if (seen) { lo = Math.min(lo, x.sl, x.tp); hi = Math.max(hi, x.sl, x.tp); }
+    else if (!x && S.range && follow) { lo = Math.min(lo, S.range.lo); hi = Math.max(hi, S.range.hi); }
+    if (!(hi > lo)) { hi = lo + Math.abs(lo) * 0.001 + 1e-9; }
+    const pad = (hi - lo) * 0.09; lo -= pad; hi += pad; const Y = v => h - (v - lo) / (hi - lo) * h; geo = { X: X, Y: Y, w: w, h: h, i0: i0, i1: i1 };
+    c.font = '500 13px ' + NUM; c.textBaseline = 'middle';
+    /* grid and scales */
+    const st = nice((hi - lo) / Math.max(3, h / 62)); c.textAlign = 'left';
+    const tags = []; for (let v = Math.ceil(lo / st) * st; v <= hi; v += st) { const y = Math.round(Y(v)) + 0.5; c.strokeStyle = col.line; c.lineWidth = 1; c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); if (y > 8 && y < h - 6) tags.push([y, v]); }
+    let lx = -99, day = ''; c.textAlign = 'center';
+    for (let i = i0; i <= i1; i++) { const d = new Date(r[i].t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); if (d !== day) { const px = X(i); if (day && px - lx > 66 && px > 22 && px < w - 22) { c.fillStyle = col.line; c.fillRect(Math.round(px), 0, 1, h); c.fillStyle = col.muted; c.fillText(d, px, h + 13); lx = px; } day = d; } }
+    c.save(); c.beginPath(); c.rect(0, 0, w, h); c.clip();
+    if (seen) {
+      const xa = X(a) - slot / 2, xb = Math.max(xa + 6, x.how ? X(b) + slot / 2 : w);
+      c.globalAlpha = 0.15; c.fillStyle = col.buy; c.fillRect(xa, Math.min(Y(x.entry), Y(x.tp)), xb - xa, Math.abs(Y(x.tp) - Y(x.entry))); c.fillStyle = col.sell; c.fillRect(xa, Math.min(Y(x.entry), Y(x.sl)), xb - xa, Math.abs(Y(x.sl) - Y(x.entry))); c.globalAlpha = 1;
+    }
+    const bw = Math.max(1, Math.min(18, slot * 0.66));
+    for (let i = i0; i <= i1; i++) { const q = at(i), px = X(i), up = q.c >= q.o; c.fillStyle = up ? col.buy : col.sell; c.fillRect(Math.round(px) - 0.5, Y(q.h), 1, Math.max(1, Y(q.l) - Y(q.h))); c.fillRect(px - bw / 2, Y(Math.max(q.o, q.c)), bw, Math.max(1, Math.abs(Y(q.o) - Y(q.c)))); }
+    /* every signal this rule gave here: an arrow the way it went, a dot where it ended */
+    S.trades.forEach(t => {
+      const i = idx(t.t); if (i < i0 - 1 || i > i1 + 1) return; const q = at(i), up = t.side > 0, px = X(i), y = up ? Y(q.l) + 7 : Y(q.h) - 7, z = t === x ? 8 : 5;
+      c.fillStyle = up ? col.buy : col.sell; c.beginPath(); c.moveTo(px, y); c.lineTo(px - z, y + (up ? z * 1.5 : -z * 1.5)); c.lineTo(px + z, y + (up ? z * 1.5 : -z * 1.5)); c.fill();
+      if (t.how) { const e = idx(t.end - 1); c.fillStyle = t.how === 'tp' ? col.buy : col.sell; c.beginPath(); c.arc(X(e), Y(t.how === 'tp' ? t.tp : t.sl), t === x ? 4 : 2.6, 0, 6.2832); c.fill(); }
+    });
+    c.restore();
+    /* price levels, each with its name on the line and its price on the scale */
+    const lines = [];
+    if (seen) lines.push([x.tp, col.buy, 'Take profit'], [x.entry, col.text, (x.side > 0 ? 'Buy' : 'Sell') + ' entry'], [x.sl, col.sell, 'Stop loss']);
+    else if (!x && S.range && follow) lines.push([S.range.hi, col.buy, 'Buy only if a candle closes above'], [S.range.lo, col.sell, 'Sell only if a candle closes below']);
+    const boxes = []; const put = (v, color, label, solid) => {
+      const y = Y(v); if (y < -1 || y > h + 1) return; c.strokeStyle = color; c.lineWidth = 1; c.setLineDash(solid ? [2, 3] : [6, 4]); const from = seen && label ? Math.max(0, X(a) - slot / 2) : 0; c.beginPath(); c.moveTo(from, Math.round(y) + 0.5); c.lineTo(w, Math.round(y) + 0.5); c.stroke(); c.setLineDash([]);
+      if (label) { c.textAlign = 'left'; const tw = c.measureText(label).width, ty = y > 18 ? y - 9 : y + 10; c.fillStyle = col.bg; c.globalAlpha = 0.75; c.fillRect(6, ty - 8, tw + 8, 16); c.globalAlpha = 1; c.fillStyle = color; c.fillText(label, 10, ty); }
+      boxes.push([y, v, color, !!solid]);
+    };
+    lines.forEach(l => put(l[0], l[1], l[2])); const px = last.c, pc = last.c >= last.o ? col.buy : col.sell; put(px, pc, '', true);
+    /* the boxes on the scale keep their order and stand clear of each other */
+    const placed = boxes.sort((q, z) => q[0] - z[0]), low = h - 10; let e0 = -9;
+    placed.forEach(q => { q[0] = Math.max(10, q[0], e0 + 19); e0 = q[0]; });
+    for (let i = placed.length - 1, e = low + 19; i >= 0; i--) { placed[i][0] = Math.min(placed[i][0], e - 19); e = placed[i][0]; }
+    c.fillStyle = col.line; c.fillRect(w, 0, 1, H); c.fillRect(0, h, W, 1); c.textAlign = 'left';
+    c.fillStyle = col.muted; tags.forEach(t => { if (!placed.some(z => Math.abs(z[0] - t[0]) < 17)) c.fillText(p(t[1]), w + 7, t[0]); });
+    placed.forEach(z => { c.fillStyle = z[3] ? z[2] : col.bg; c.fillRect(w + 1, z[0] - 9, AX - 1, 18); if (!z[3]) { c.strokeStyle = z[2]; c.strokeRect(w + 1.5, z[0] - 8.5, AX - 3, 17); } c.fillStyle = z[3] ? '#0b0e12' : z[2]; c.font = '600 13px ' + NUM; c.fillText(p(z[1]), w + 7, z[0] + 0.5); });
+    c.font = '500 13px ' + NUM;
+    /* the candle under the pointer */
+    if (hover && hover.x < w && hover.y < h) {
+      const i = Math.max(i0, Math.min(i1, Math.floor(end - (w - hover.x) / slot))), q = at(i), hx = Math.round(X(i)) + 0.5; c.strokeStyle = col.muted; c.globalAlpha = 0.6; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(hx, 0); c.lineTo(hx, h); c.moveTo(0, Math.round(hover.y) + 0.5); c.lineTo(w, Math.round(hover.y) + 0.5); c.stroke(); c.setLineDash([]); c.globalAlpha = 1;
+      const t = new Date(q.t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '   O ' + p(q.o) + '  H ' + p(q.h) + '  L ' + p(q.l) + '  C ' + p(q.c); c.fillStyle = col.bg; c.globalAlpha = 0.85; c.fillRect(4, 3, c.measureText(t).width + 10, 18); c.globalAlpha = 1; c.fillStyle = col.text; c.fillText(t, 9, 12);
+      c.fillStyle = col.line2; c.fillRect(w + 1, hover.y - 9, AX - 1, 18); c.fillStyle = col.text; c.fillText(p(lo + (h - hover.y) / h * (hi - lo)), w + 7, hover.y + 0.5);
+    }
+    const nm = G.INST[S.inst].name; cv.setAttribute('aria-label', nm + ' chart, ' + S.tf + ' candles, price ' + p(px) + (x ? ', ' + (x.side > 0 ? 'buy' : 'sell') + ' entry ' + p(x.entry) + ', stop loss ' + p(x.sl) + ', take profit ' + p(x.tp) : ''));
+  }
+
+  const pts = new Map(); let pinch = 0;
+  const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('pointerdown', e => { if (!S) return; pts.set(e.pointerId, pos(e)); try { cv.setPointerCapture(e.pointerId); } catch (q) {} pinch = 0; if (e.pointerType !== 'mouse') { hover = pos(e); ask(); } });
+  cv.addEventListener('pointermove', e => {
+    if (!S) return; const q = pos(e), was = pts.get(e.pointerId); if (!was) { if (e.pointerType === 'mouse') { hover = q; ask(); } return; }
+    pts.set(e.pointerId, q);
+    if (pts.size === 2) { const [a, b] = Array.from(pts.values()), d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch > 10 && d > 10) zoomAt(d / pinch, (a.x + b.x) / 2); pinch = d; hover = null; }
+    else { end -= (q.x - was.x) / slot; clamp(); hover = e.pointerType === 'mouse' ? q : null; }
+    ask();
+  });
+  const up = e => { pts.delete(e.pointerId); pinch = 0; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !pts.size) { hover = null; ask(); } });
+  cv.addEventListener('wheel', e => { if (!S) return; e.preventDefault(); if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { end += e.deltaX / slot; clamp(); } else zoomAt(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.0022), pos(e).x); ask(); }, { passive: false });
+  cv.addEventListener('dblclick', () => C.home());
+  if (window.ResizeObserver) new ResizeObserver(ask).observe(cv);
+})();
 </script>
 <script>
 /* The AI Trading Signal section, and the notifications. */
@@ -825,9 +954,33 @@ h1, h2, p { margin: 0; }
   setInterval(async () => {
     const n = Date.now(), a = D.acc(); if (document.hidden || (!open && !a.open.length) || n - ticking < (open ? 3000 : 15000)) return;
     ticking = n; const before = a.done.length;
-    try { await D.tick(open ? [form.inst] : []); } catch (e) { return; }
+    const cr = open && data ? shownRule() : null;
+    try { await D.tick(open ? [form.inst].concat(cr ? [cr.inst] : []) : []); } catch (e) { return; }
+    if (cr) CH.price(cr.inst, D.price[cr.inst]);
     if (a.done.length > before) { const x = a.done[0]; msg = 'Demo ' + G.INST[x.inst].name + ' trade ended at the ' + (x.how === 'tp' ? 'target' : 'stop') + ': ' + usdS(x.pnl) + '.'; bad = x.pnl < 0; if (open) draw(); } else if (open) live();
   }, 1000);
+
+  /* ---------- the chart ----------
+     One canvas, kept while the page around it is rebuilt. It shows one rule at a time: the one picked,
+     or else the first with an open signal. */
+  const CH = window.GehraiSigChart, side = el('aside', 'sc'), cTop = el('div', 'sc-t'), cSeg = el('div', 'demo-seg'), cNote = el('p', 'sig-m');
+  let pickId = '', pickT = '';
+  side.setAttribute('aria-label', 'Signal chart'); cSeg.setAttribute('role', 'group'); cSeg.setAttribute('aria-label', 'Signal on the chart');
+  const cBtn = (txt, name, fn) => { const b = button('sig-b', txt, fn); b.setAttribute('aria-label', name); b.title = name; return b; };
+  const full = button('sig-b', 'Open full chart', () => { const r = shownRule(); if (r) { toggle(false); window.GehraiShell.show(r.inst); } }); full.id = 'sc-full';
+  const ctl = el('div', 'sc-c'); [cBtn('\u2212', 'Zoom out', () => CH.zoom(0.8)), cBtn('+', 'Zoom in', () => CH.zoom(1.25)), cBtn('Latest', 'Back to the newest candle', () => { pickT = ''; chart(); CH.home(); }), full].forEach(b => ctl.appendChild(b));
+  cTop.appendChild(cSeg); cTop.appendChild(ctl); side.appendChild(cTop); side.appendChild(CH.cv); side.appendChild(cNote);
+  const listed = () => G.RULES.filter(r => r.on && G.wants(r, mode));
+  const shownRule = () => { const l = listed(); return l.find(r => r.id === pickId) || (data && l.find(r => data.trades.some(q => q.rule === r && !q.how))) || l[0]; };
+  function pickChart(id, tradeId, go) { pickId = id; pickT = tradeId || ''; chart(); if (go && window.innerWidth < 1000) side.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  function chart() {
+    if (!data) return;
+    const rule = shownRule(), mine = data.trades.filter(q => q.rule === rule), x = mine.find(q => q.id === pickT) || mine.find(q => !q.how) || null, I = G.INST[rule.inst], p = v => G.price(v, rule.inst);
+    cSeg.textContent = ''; listed().forEach(r => { const b = button('', G.INST[r.inst].name + ' 1:' + r.rr, () => pickChart(r.id)); b.dataset.chart = r.id; b.setAttribute('aria-pressed', String(r === rule)); cSeg.appendChild(b); });
+    CH.show({ key: rule.id, rule: rule, inst: rule.inst, tf: rule.tf, span: R.TF[rule.tf], rows: data.rows[rule.inst + rule.tf], trades: mine, trade: x, range: data.range[rule.id], px: Date.now() - (D.at && D.at[rule.inst] || 0) < 60000 && D.price[rule.inst] || data.price[rule.inst] });
+    cNote.textContent = I.name + ', ' + rule.tf + ' candles. ' + (x ? (x.how ? 'Past signal, ' + when(x.t) + ': ' + (x.side > 0 ? 'buy' : 'sell') + ' at ' + p(x.entry) + ', ended at the ' + (x.how === 'tp' ? 'target' : 'stop') + ', ' + rTxt(x.r) + '.' : 'Open signal since ' + when(x.t) + '. Green is the way to the target, red the way to the stop.') : 'Waiting. The two lines are the range of the last ' + rule.p.look + ' candles: a candle must close outside it, and pass the rule\u2019s other checks, to give a signal.');
+    box.querySelectorAll('.sig-c').forEach(c => c.classList.toggle('on', c.dataset.rule === rule.id));
+  }
 
   function draw(force) {
     /* never rebuilt under someone's typing */
@@ -835,7 +988,8 @@ h1, h2, p { margin: 0; }
     const shown = Array.from(box.querySelectorAll('details[open]')).map(d => d.id);
     const y = box.scrollTop, now = Date.now(); box.textContent = '';
     const hd = el('header'); hd.appendChild(el('h2', '', 'AI Trading Signal'));
-    const bn = el('button', 'sig-b' + (st.on ? '' : ' strong'), st.on ? 'Notifications on' : 'Turn on notifications'); bn.type = 'button'; bn.id = 'sig-on'; bn.setAttribute('aria-pressed', String(st.on)); bn.addEventListener('click', enable); hd.appendChild(bn);
+    const bn = el('button', 'sig-b' + (st.on ? '' : ' strong'), st.on ? 'Notifications on' : 'Turn on notifications'); bn.type = 'button'; bn.id = 'sig-on'; bn.setAttribute('aria-pressed', String(st.on)); bn.addEventListener('click', enable);
+    const hb = el('div', 'sig-hb'), back = button('sig-b', 'Back to charts', () => toggle(false)); back.id = 'sig-back'; hb.appendChild(bn); hb.appendChild(back); hd.appendChild(hb);
     box.appendChild(hd);
     const md = el('div', 'demo-seg sig-modes'); md.setAttribute('role', 'group'); md.setAttribute('aria-label', 'Kind of signal');
     G.MODES.forEach(m => { const b = button('', m[1], () => { mode = st.mode = m[0]; save(); $('sig-toast').hidden = true; draw(true); scan(); }); b.dataset.mode = m[0]; b.setAttribute('aria-pressed', String(m[0] === mode)); md.appendChild(b); });
@@ -845,6 +999,7 @@ h1, h2, p { margin: 0; }
     if (err) box.appendChild(el('p', 'sig-w', err));
     if (!data) { box.appendChild(el('p', 'sig-m', err ? '' : 'Checking the candles\u2026')); }
     else {
+      box.appendChild(side);
       box.appendChild(el('h3', '', 'Now'));
       const g = el('div', 'sig-g');
       G.RULES.filter(r => r.on && G.wants(r, mode)).forEach(rule => {
@@ -866,6 +1021,8 @@ h1, h2, p { margin: 0; }
         const tt = rule.test, d = el('details'); d.id = 'why-' + rule.id; d.appendChild(el('summary', '', 'Tested: ' + tt[1] + '% won, ' + rTxt(tt[2]) + ' per trade'));
         d.appendChild(el('p', 'sig-m', 'Rule: ' + R.label(rule) + '. On the months kept aside (May to December 2026): ' + tt[0] + ' trades, profit factor ' + tt[3] + '. Since January 2024: ' + rule.all[0] + ' trades, ' + rule.all[1] + '% won, ' + rTxt(rule.all[2]) + ' per trade after costs. Longest run of losses ' + rule.run + ', deepest fall ' + rule.dd + 'R. About ' + rule.month + ' signals a month.' + (rule.weak ? ' ' + rule.weak : '')));
         c.appendChild(d); g.appendChild(c);
+        const sb = button('sig-b', 'Show on chart', () => pickChart(rule.id, '', true)); sb.dataset.show = rule.id; c.appendChild(sb);
+        c.addEventListener('click', e => { if (!e.target.closest('button, summary, details')) pickChart(rule.id); });
       });
       box.appendChild(g);
       box.appendChild(demo());
@@ -873,11 +1030,13 @@ h1, h2, p { margin: 0; }
       box.appendChild(el('h3', '', 'Since the rules were locked, 28 Dec 2026'));
       box.appendChild(el('p', 'sig-m', done.length ? done.length + (done.length === 1 ? ' signal' : ' signals') + ' finished, ' + done.filter(x => x.r > 0).length + ' at the target, ' + rTxt(sum) + ' in all before costs.' : 'No signal has finished yet. This is the real test: it fills in by itself.'));
       box.appendChild(el('h3', '', 'Past signals'));
+      box.appendChild(el('p', 'sig-m', 'Press one to see it on the chart.'));
       const ul = el('div', 'sig-l');
       data.trades.filter(x => x.how && G.wants(x.rule, mode)).slice(0, 30).forEach(x => {
         const p = v => G.price(v, x.rule.inst), r = el('div');
         r.appendChild(el('span', '', when(x.t))); r.appendChild(el('b', x.side > 0 ? 'up' : 'down', (x.side > 0 ? 'Buy ' : 'Sell ') + G.INST[x.rule.inst].name + ' 1:' + x.rule.rr));
         r.appendChild(el('span', '', p(x.entry) + ' \u2192 ' + (x.how === 'tp' ? 'target ' + p(x.tp) : 'stop ' + p(x.sl)))); r.appendChild(el('b', x.r > 0 ? 'up' : 'down', rTxt(x.r)));
+        r.tabIndex = 0; r.setAttribute('role', 'button'); r.title = 'Show on the chart'; r.dataset.past = x.id; const go = () => pickChart(x.rule.id, x.id, true); r.addEventListener('click', go); r.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
         ul.appendChild(r);
       });
       box.appendChild(ul);
@@ -892,7 +1051,7 @@ h1, h2, p { margin: 0; }
     box.appendChild(el('p', 'sig-m', APP ? 'With notifications on, the phone also checks about every 15 minutes while the app is closed. Battery saving can delay that.' : 'In a browser, notifications arrive only while Gehrai is open, also in a background tab. The Android app checks while it is closed too.'));
     const more = document.querySelector('.top .more'); if (more) { const a = el('a', 'sig-b', 'Older strategy test'); a.href = more.getAttribute('href'); box.appendChild(a); }
     shown.forEach(id => { const d = id && document.getElementById(id); if (d) d.open = true; });
-    live();
+    live(); chart();
     box.scrollTop = y;
   }
   function toggle(on) { open = on; box.hidden = !on; $('btn-sig').setAttribute('aria-pressed', String(on)); if (on) { unread = 0; badge(); $('sig-toast').hidden = true; draw(); if (!data || Date.now() - data.at > 60000) scan(); } }

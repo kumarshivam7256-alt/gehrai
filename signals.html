@@ -203,7 +203,7 @@
   }
   /* every live rule on fresh candles: { trades (newest first), price, at } */
   G.scan = async function () {
-    const cache = {}, out = { trades: [], price: {}, atr: {}, at: Date.now() };
+    const cache = {}, out = { trades: [], price: {}, atr: {}, rows: {}, range: {}, at: Date.now() };
     for (const rule of G.RULES) {
       if (!rule.on) continue;
       const key = rule.inst + rule.tf;
@@ -214,6 +214,9 @@
         const span = R.TF[rule.tf], rows = G.rowsFrom(raw);
         cache[key] = { raw: rows, F: R.features(rows.filter(x => R.keep(rule.inst, x.t, span)), span) };
       }
+      out.rows[key] = cache[key].raw;
+      /* what the candle forming now has to close beyond: the range of the finished ones before it */
+      if (rule.kind === 'breakout') { const f = cache[key].F.rows, z = f.slice(Math.max(0, f.length - 1 - rule.p.look), f.length - 1); out.range[rule.id] = { hi: Math.max.apply(null, z.map(q => q.h)), lo: Math.min.apply(null, z.map(q => q.l)) }; }
       if (rule.tf === '4h') out.atr[rule.inst] = cache[key].F.atr[cache[key].F.n - 1];
       out.trades.push.apply(out.trades, G.replay(cache[key].F, rule, cache[key].raw));
     }
